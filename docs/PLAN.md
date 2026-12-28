@@ -1,0 +1,826 @@
+# yt-debloat: implementation plan
+
+Written in Session 0 (2026-12-28). This is the source of truth for scope, architecture and session boundaries. `docs/PROGRESS.md` records what actually happened. If the two disagree, stop and resolve it before coding.
+
+## 1. Goal and scope
+
+A personal Firefox-family WebExtension that removes nuisances from YouTube in Zen, built incrementally from a log of real annoyances (`docs/NUISANCES.md`).
+
+In the numbered sessions: the core, one CSS-only feature (hide the Shorts section on the home page), and one card filter (hide videos under 1,000 views from channels I am not subscribed to).
+
+Out of scope: any feature not in `docs/NUISANCES.md`, the official YouTube Data API, public listing, Chrome or mobile support, code from Unhook (All Rights Reserved), a build step, a framework.
+
+### Answers that shaped the plan
+
+| Question | Answer | Effect |
+|---|---|---|
+| Where does Zen run? | Windows only (1.28b, Gecko 162) | Section 4 covers loading from WSL |
+| YouTube language | English | The view parser supports English only. Any other text reads as "unknown", so the video stays visible |
+| Shorts | Hide the Shorts section on the home page | Feature `hide-home-shorts`. The view filter ignores Shorts on every surface |
+| Accounts | One | Storage is still per account; switching is covered by automated tests only |
+| Git | Asked for a recommendation | One local branch per session, fast-forwarded into `main` after confirmation. No remote needed |
+
+Why that git flow: `main` always holds a confirmed, working extension, an interrupted session cannot damage it, and it satisfies the existing guard against direct commits on `main`. Pull requests would add ceremony without a second reviewer. A private remote is worth adding only as a backup.
+
+## 2. Assumptions to test
+
+All four are tested in Session 1, before anything depends on them. "Known so far" was measured in Session 0, without a signed-in session.
+
+| # | Assumption | Known so far | Still unverified | If it fails |
+|---|---|---|---|---|
+| A1 | Continuation requests work with cookies alone | Nothing. Signed-out pages expose `INNERTUBE_CONTEXT`, `LOGGED_IN` and `DATASYNC_ID` in the page config | Everything signed in | Try variant B (below). If B fails too, use the scroll fallback |
+| A2 | Current YouTube selectors are known | Signed-out search JSON uses `videoRenderer` (with channel ID and handle) and `shortsLockupViewModel`. No DOM was inspected | Card markup on home, search and watch sidebar; the home Shorts section | Session 1 records the real markup. A surface that cannot be read is left out, and its cards stay visible |
+| A3 | oEmbed resolves channels reliably | 21 of 21 public videos returned a name and a handle URL. An invalid ID returned 400. It never returned a channel ID | Low-view videos, videos with embedding disabled, rate limits, requests made from the extension | Those cards stay visible. The probe also checks whether the channel is available in the card element's own data |
+| A4 | Zen accepts the installation method | The installed build has `MOZ_REQUIRE_SIGNING: false`, so the unsigned fallback should be possible. The preference defaults to `true`. Windows can see the project at `\\wsl.localhost\Ubuntu\...` | Loading from that path in `about:debugging`; signing; installing the signed file | Mirror to `C:` for development; unsigned install for permanent use |
+
+**Variant B for A1.** YouTube's own page adds an `Authorization: SAPISIDHASH` header, a hash computed locally from the `SAPISID` session cookie. If cookies alone fail, the probe tries this header before giving up on requests. It uses the same session, goes only to `www.youtube.com`, and is never stored, logged or shown. The order is therefore: cookies alone, cookies plus this header, scroll fallback.
+
+Other facts to verify in Session 1: whether a content script's `fetch` is accepted as same-origin or needs Firefox's `content.fetch`; whether Zen grants the YouTube host permission at install; whether `DATASYNC_ID` is a stable account identifier.
+
+Measured in Session 0 and safe to rely on: YouTube shortens counts by rounding down (2,599,961 is shown as 2.5M), so "1K" always means at least 1,000. Short counts may appear without the word "views".
+
+## 3. Architecture
+
+### 3.1 Fixed technical choices
+
+- Manifest V3, plain JavaScript, no build step. Firefox does not support static `import` in manifest content scripts, so files are classic scripts, listed in order in the manifest, that attach to one global: `globalThis.YTDB`.
+- The same files load in Node for tests with `require()`. Runner: `node --test`. Development-only dependencies: `web-ext` (lint, package, sign) and, from Session 3, `jsdom`. Nothing from npm ships in the extension.
+- Permissions: `storage`, and host permission `https://www.youtube.com/*`. Any addition needs a recorded reason and my approval.
+- All YouTube requests run in the content script of a YouTube tab, so they use that tab's cookies (Zen workspaces can use separate containers). No background script unless a session proves one is needed.
+- Prefix for every attribute written to the page: `data-ytdb-`.
+- Nothing leaves the browser except requests to `www.youtube.com`. No telemetry.
+
+### 3.2 File map
+
+| Path | Responsibility | Session |
+|---|---|---|
+| `extension/manifest.json` | Manifest, script order | 1 |
+| `extension/src/core/registry.js` | Validates feature entries; lookups by type | 2 |
+| `extension/src/core/settings.js` | Load, save, defaults, change events | 2 |
+| `extension/src/core/page.js` | Page detection and navigation events | 2 |
+| `extension/src/core/css-flags.js` | Attributes on `<html>`, synchronous mirror | 2 |
+| `extension/src/core/behaviors.js` | Starts and cleans up behaviors on navigation | 2 |
+| `extension/src/features/registry.js` | The list of feature entries | 2 |
+| `extension/src/features/features.css` | One rule per CSS-only feature | 2 |
+| `extension/src/content/main.js` | Connects everything on the page | 2 |
+| `extension/src/options/options.html`, `.js`, `.css` | Options generated from the registry | 2 |
+| `extension/src/core/view-count.js` | Text to number, or `null` | 3 |
+| `extension/src/core/card-reader.js` | **The only module that knows video card markup** | 3 |
+| `extension/src/core/card-watcher.js` | Finds cards and re-evaluates changed ones | 3 |
+| `extension/src/core/card-pipeline.js` | Runs filters on cards and applies the result | 3 |
+| `extension/src/core/core.css` | Dry-run labels, later the hide rule | 3 |
+| `extension/src/core/subs-parse.js` | Parses page data and continuations | 4 |
+| `extension/src/core/subs-fetch.js` | Fetches the full list | 4 |
+| `extension/src/core/subs-scroll.js` | Scroll fallback on `/feed/channels` | 4 |
+| `extension/src/core/subs-store.js` | Per-account storage, freshness, matching | 4 |
+| `extension/src/core/channel-lookup.js` | oEmbed queue and cache | 5 |
+| `extension/src/core/decision-log.js` | Dry-run evidence and report | 5 |
+| `extension/src/features/low-views.js` | The hide decision, a pure function | 5 |
+| `probe/` | Throwaway diagnostic extension, never shipped | 1 |
+| `scripts/` | Packaging and signing; Windows mirror if needed | 1 |
+| `test/` | Automated tests and sanitized fixtures | 1+ |
+
+### 3.3 Feature contract
+
+Every feature is an entry in `extension/src/features/registry.js`:
+
+```js
+{ id: 'hide-home-shorts',      // kebab-case, unique, never renamed after release
+  type: 'css',                 // 'css' | 'card-filter' | 'behavior'
+  name: 'Hide Shorts on the home page',
+  description: 'Removes the Shorts section from the home page.',
+  defaultEnabled: true }
+```
+
+| Type | To add one | Contract |
+|---|---|---|
+| `css` | One registry entry and one rule in `features.css` | The rule starts with `html[data-ytdb-<id>]`, plus `[data-ytdb-page="<page>"]` if limited to a page |
+| `card-filter` | Entry, `src/features/<id>.js`, one manifest line | `YTDB.implementations[id] = { evaluate(card, context) }` returns `{ action: 'hide' \| 'keep', reason, needs?: 'channel' }`. Synchronous and pure |
+| `behavior` | Entry, `src/features/<id>.js`, one manifest line | `YTDB.implementations[id] = { start(page) }` runs on each navigation and may return a cleanup function |
+
+A test checks that registry, CSS and manifest agree, so an incomplete feature fails `npm test`.
+
+### 3.4 Settings and no-flash CSS
+
+`storage.local` key `settings`: `{ version: 1, features: { [id]: boolean }, dryRun: true }`. Missing IDs use `defaultEnabled`; unknown IDs are ignored.
+
+`features.css` is static and injected by the manifest at `document_start`. Extension storage is asynchronous, so reading it first could cause a flash. The enabled CSS feature IDs are therefore mirrored in YouTube's `localStorage` (key `ytdb-css-flags`), read synchronously at `document_start`, then corrected from `storage.local`. The mirror is only a cache and holds nothing but feature IDs.
+
+### 3.5 Pages and cards
+
+`YTDB.page.current()` returns `home`, `search`, `watch`, `channel`, `playlist`, `history`, `subscriptions`, `shorts` or `other`, from the URL. It updates `data-ytdb-page` on YouTube navigation events.
+
+`YTDB.cardReader.read(element)` returns:
+
+```js
+{ videoId, viewCount,            // viewCount: integer, or null if not read with certainty
+  viewText, channelId, handle, channelName,   // null when absent
+  surface,                       // 'home' | 'search' | 'watch-sidebar' | 'other'
+  kind }                         // 'video' | 'live' | 'premiere' | 'short' | 'other' | 'unknown'
+```
+
+`kind` and `viewText` are added to the requested outputs: the first keeps livestreams and premieres visible, the second makes labels checkable. `surface` comes from the card's container, because YouTube keeps earlier pages in the document. Uncertain values are `null` or `unknown`, never guessed. Handles are normalized: decoded, NFC, lowercase, without `@`.
+
+The watcher uses a `MutationObserver` for added nodes, changed text and changed links. It keeps each card's last fingerprint (all card fields) in a `WeakMap`. When the fingerprint changes, the old result is cleared at once and the card is evaluated again. Asynchronous results apply only if the fingerprint still matches. No card is permanently marked as processed.
+
+Dry-run labels are drawn with a CSS pseudo-element from a `data-ytdb-label` attribute, so no nodes are inserted into YouTube's cards.
+
+### 3.6 Subscriptions
+
+`storage.local` key `subs:<accountKey>`:
+
+```js
+{ status: 'complete', source: 'requests' | 'scroll', completedAt,
+  channels: [{ id, handle, name }], lastAttempt: { at, ok, error } }
+```
+
+- `accountKey` is a shortened SHA-256 of the account identifier verified in Session 1. Signed out or unidentified means no list, so nothing is hidden.
+- **Confirmed complete** means: every response was signed in, belonged to the same account and was recognized, at least one channel was found, and the last response had no continuation token. For the scroll fallback: the end of the page was reached and no loading element remained.
+- A new list replaces the old one only when complete. A failed refresh keeps the previous list and records the error.
+- Refresh when the list is over 24 hours old and a YouTube tab is open, with a storage lease so several tabs do not repeat the work. The options page has a manual refresh button.
+- A complete list is trusted for 7 days. After that, if refreshing keeps failing, it counts as unconfirmed and nothing is hidden.
+
+### 3.7 The hide decision
+
+`low-views` evaluates in this order. The first match wins.
+
+| # | Condition | Result | Reason |
+|---|---|---|---|
+| 1 | `kind` is not `video` | keep | `not-regular-video` |
+| 2 | `surface` is not home, search or watch-sidebar | keep | `surface-excluded` |
+| 3 | `viewCount` is `null` | keep | `views-unread` |
+| 4 | `viewCount` >= 1000 | keep | `enough-views` |
+| 5 | List missing, incomplete, untrusted or for another account | keep | `subscriptions-unconfirmed` |
+| 6 | Channel ID, then handle, then name matches a subscription | keep | `subscribed` |
+| 7 | Neither channel ID nor handle is known | keep, `needs: 'channel'` | `channel-unresolved` |
+| 8 | Otherwise | hide | `low-views-not-subscribed` |
+
+A name can prove a subscription but cannot disprove one, because names are not unique and can change. A card with only a non-matching name is therefore unresolved and goes to oEmbed. If the lookup fails, row 7 keeps it visible.
+
+oEmbed lookups run only for row 7: at most 2 at a time, with a timeout, backoff on 429, a cache by video ID, and a temporary memory of failures.
+
+## 4. Running it in Zen
+
+Zen is on Windows and the code is in WSL.
+
+**Development.** Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and enter this path in the file dialog:
+
+```
+\\wsl.localhost\Ubuntu\home\rodo\repos\yt-debloat\extension\manifest.json
+```
+
+WSL must be running. After a change, click **Reload** on the extension's card and reload the YouTube tab. Session 1 tests this first. If Zen cannot load or reload from that path, Session 1 adds `scripts/sync-windows.sh`, which mirrors `extension/` to a dedicated folder on `C:`, and that copy is loaded instead.
+
+A temporary extension disappears when Zen closes, and its stored settings may go with it. Everyday use needs a permanent install.
+
+**Permanent.** Preferred: unlisted signing through addons.mozilla.org. `scripts/sign.sh` runs `web-ext sign --channel=unlisted`, and the signed `.xpi` is copied to Windows and opened in Zen. The manifest has a fixed add-on ID and `data_collection_permissions: { "required": ["none"] }`. Every signed upload needs a new version number. Fallback: set `xpinstall.signatures.required` to `false` in `about:config` and install the unsigned package. This lowers protection for the whole Zen profile.
+
+**Credentials.** They live in `~/.config/yt-debloat/amo.env`, outside the repository, readable only by me. I create that file and run the signing script in my own terminal. Claude never reads the file, asks for its contents, or writes them anywhere.
+
+**During every check:** Unhook must be disabled, or it will hide the elements being tested.
+
+## 5. Sessions
+
+**Six numbered sessions after Session 0.**
+
+Why six: the assumptions need one session of their own, because their results can change all later work. The core, card reading and subscriptions each need different live evidence and can fail independently. The decision and the hiding are separate because dry-run must be proven through real use first, and that takes days, not one sitting. Fewer sessions would mix unproven parts or skip the proving period. More would produce pieces I could not verify in the browser.
+
+| Session | Result | Depends on |
+|---|---|---|
+| 1. Test the assumptions | Evidence for A1 to A4, minimal extension installed | 0 |
+| 2. Core and first feature | Options page; home Shorts section hidden | 1 |
+| 3. Card reading | Labels with parsed data on every card | 1, 2 |
+| 4. Subscriptions | Complete stored list with refresh | 1, 2 |
+| 5. View filter in dry-run | Labels with decisions, nothing hidden | 3, 4 |
+| 6. Enable hiding | Filter active, version 1.0.0 installed | 5, and at least 2 days of dry-run use |
+
+In the criteria below, **C** checks are run by Claude and **R** checks are performed by me in Zen.
+
+### Session 1: Test the assumptions
+
+**Goal.** Replace A1 to A4 with evidence.
+
+**Scope.** Repository setup, a minimal `extension/`, a separate `probe/` extension that produces reports safe to paste, the signing script, and one real signed install.
+
+**Exclusions.** Registry, settings, card filtering, subscription storage, any hiding.
+
+**Depends on.** Session 0 approved and committed.
+
+**Files.** `.gitignore`, `package.json`, `package-lock.json`, `extension/manifest.json`, `extension/src/content/main.js`, `probe/*`, `scripts/sign.sh`, `scripts/sync-windows.sh` (only if needed), `test/manifest.test.js`, `test/fixtures/*`, `docs/*`, `CLAUDE.md`.
+
+**Acceptance.**
+- C1. `npm test` and `npm run lint` pass.
+- C2. Nothing under `probe/` is in the packaged extension.
+- C3. No pasted report, fixture or document contains cookies, tokens, hashes or account identifiers.
+- C4. Each of A1 to A4 has a recorded verdict with its evidence, and the plan is updated accordingly.
+- C5. Sanitized card fixtures exist for home, search and watch sidebar, and the home Shorts selector is recorded.
+- R1. The extension loads and reloads in Zen from WSL or from the mirror.
+- R2. The subscription probe reaches the last page, or its failure is recorded for both variants. The count is compared with the real page.
+- R3. The card probe was run on all three surfaces, and oEmbed on at least 20 low-view videos.
+- R4. A permanent install, signed or fallback, survives a Zen restart.
+
+### Session 2: Core and first feature
+
+**Goal.** Make a CSS-only feature cost one entry and one rule, and prove it with `hide-home-shorts`.
+
+**Scope.** Registry, settings, page detection, CSS flags with mirror, behavior runner, generated options page, `hide-home-shorts`.
+
+**Exclusions.** Reading cards, subscriptions, any other feature. The behavior runner is tested with a fake behavior; none ships.
+
+**Depends on.** Session 1: installation method, Shorts selector.
+
+**Files.** The Session 2 rows of section 3.2, `extension/manifest.json`, `test/registry.test.js`, `test/settings.test.js`, `test/page.test.js`, `test/css-flags.test.js`, `test/behaviors.test.js`, `test/consistency.test.js`, `docs/*`, `CLAUDE.md`.
+
+**Acceptance.**
+- C1. Tests and lint pass, covering registry validation, setting defaults, URL-to-page mapping, flags, behavior cleanup, and registry, CSS and manifest consistency.
+- C2. `hide-home-shorts` consists of exactly one registry entry and one CSS rule.
+- C3. The options page contains no hard-coded feature.
+- R1. The Shorts section is gone from home, with no visible flash over 5 reloads.
+- R2. Turning the toggle off and on takes effect in an open tab without reloading it.
+- R3. It works after navigating home, video, home without a page reload. Shorts elsewhere are unaffected.
+- R4. The setting survives a tab reload, and a Zen restart when permanently installed.
+
+### Session 3: Card reading
+
+**Goal.** Read every card correctly on the three surfaces and show it.
+
+**Scope.** View-count parser, card reader, watcher, pipeline without filters, dry-run labels with parsed data.
+
+**Exclusions.** Subscriptions, oEmbed, decisions, hiding.
+
+**Depends on.** Session 1 (fixtures, selectors) and Session 2 (core).
+
+**Files.** The Session 3 rows of section 3.2, `extension/src/content/main.js`, `extension/src/options/*`, `extension/manifest.json`, `package.json`, `package-lock.json`, `test/view-count.test.js`, `test/card-reader.test.js`, `test/card-watcher.test.js`, `test/card-pipeline.test.js`, `test/fixtures/*`, `docs/*`, `CLAUDE.md`.
+
+**Acceptance.**
+- C1. Tests and lint pass. Parser cases include `No views`, `1 view`, `999 views`, `1K views`, `1.2K views`, `1,234 views`, `2.5M views`, `12 watching`, `5 waiting`, `Premieres ...`, empty text and other languages.
+- C2. A reused card element with new content is read again, and a late asynchronous result for old content is discarded.
+- C3. No file other than `card-reader.js` contains video card selectors, except `features.css`, whose rules may target page sections.
+- R1. On each of home, search and watch sidebar, 15 consecutive labels match what the card shows. No wrong number is accepted; `unknown` is allowed and recorded.
+- R2. At least one livestream and one premiere, if available, have the right `kind`.
+- R3. Labels stay correct after scrolling, changing the home topic chips, and moving between videos.
+- R4. Turning dry-run off removes every label, and nothing is hidden at any time.
+
+### Session 4: Subscriptions
+
+**Goal.** Hold a list that is either confirmed complete or treated as unusable.
+
+**Scope.** Parsing, requests by the method proven in Session 1, scroll fallback, per-account storage, daily and manual refresh, status in the options page.
+
+**Exclusions.** oEmbed, decisions, hiding, any other use of the list.
+
+**Depends on.** Session 1 (A1 verdict, response shapes, account identifier) and Session 2 (settings, options).
+
+**Files.** The Session 4 rows of section 3.2, `extension/src/content/main.js`, `extension/src/options/*`, `extension/manifest.json`, `test/subs-parse.test.js`, `test/subs-fetch.test.js`, `test/subs-scroll.test.js`, `test/subs-store.test.js`, `test/fixtures/*`, `docs/*`, `CLAUDE.md`.
+
+**Acceptance.**
+- C1. Tests and lint pass, covering multiple pages, a failure midway, a signed-out response, an account change midway, an unrecognized response, a repeated token, and the 24-hour and 7-day limits.
+- C2. A failed or partial refresh never replaces a complete list.
+- C3. Two accounts never share or overwrite data (automated).
+- C4. Matching follows ID, then handle, then name, including non-Latin handles.
+- R1. The count in the options page equals the count on the fully scrolled `/feed/channels` page.
+- R2. Five channels I choose, including the last one on the page, are found by the check in the options page.
+- R3. Manual refresh works, and without a YouTube tab it explains what to do.
+- R4. The scroll fallback produces the same count.
+- R5. A list made artificially old refreshes by itself when YouTube is opened.
+
+### Session 5: View filter in dry-run
+
+**Goal.** Make the right decision on every card, visibly, without hiding anything.
+
+**Scope.** Decision function, oEmbed lookup, labels with decision and reason, a local decision log with a report, a permanently installed dry-run build.
+
+**Exclusions.** Any code that hides cards. Threshold settings.
+
+**Depends on.** Sessions 3 and 4.
+
+**Files.** The Session 5 rows of section 3.2, `extension/src/core/card-pipeline.js`, `extension/src/features/registry.js`, `extension/src/content/main.js`, `extension/src/options/*`, `extension/manifest.json`, `test/low-views.test.js`, `test/channel-lookup.test.js`, `test/decision-log.test.js`, `test/card-pipeline.test.js`, `docs/*`, `CLAUDE.md`.
+
+**Acceptance.**
+- C1. Tests and lint pass. Every row of the table in section 3.7 has a test, including 999 and 1,000 views.
+- C2. No code path hides a card.
+- C3. Lookups are limited, cached, and never made for cards that do not need them.
+- R1. On each surface, 15 consecutive labels have the correct decision.
+- R2. A low-view video from a subscribed channel is kept as `subscribed`. If none appears, find one through search.
+- R3. Channel, playlist and history pages show no hide decision.
+- R4. The dry-run build is permanently installed for the proving period.
+
+**Proving period before Session 6:** at least 2 days of normal use. Note any wrong label in `docs/NUISANCES.md`.
+
+### Session 6: Enable hiding
+
+**Goal.** Hide exactly what dry-run marked, after proving it right.
+
+**Scope.** Review of the dry-run report, fixes, the hide action, immediate reversal, release 1.0.0.
+
+**Exclusions.** New features, new surfaces, threshold settings.
+
+**Depends on.** Session 5 and the proving period.
+
+**Files.** `extension/src/core/card-pipeline.js`, `extension/src/core/core.css`, `extension/src/options/*`, `extension/manifest.json`, `package.json`, `package-lock.json`, `test/card-pipeline.test.js`, other files only for errors found in the report, `docs/*`, `CLAUDE.md`.
+
+**Acceptance.**
+- C1. The report covers at least 2 days and 30 distinct would-hide videos, with no wrong hide. If there are fewer than 30, all of them are checked and I explicitly accept the smaller sample.
+- C2. Every error found has a regression test. After a fix to the decision, the affected cases are checked again in dry-run before hiding is enabled.
+- C3. Tests and lint pass, including: hidden cards reappear when content changes, the feature is turned off, or dry-run is turned on.
+- R1. With dry-run on, I choose 5 would-hide videos, then turn it off, and they disappear.
+- R2. Turning dry-run on, or the feature off, brings them back without reloading.
+- R3. No livestream, premiere or subscribed channel is missing. Scrolling keeps loading content with no broken gaps.
+- R4. Version 1.0.0 is permanently installed and works after a Zen restart.
+
+### Repeatable feature session (not counted)
+
+One feature per session, from `docs/NUISANCES.md`. CSS-only features can be added after Session 2. Card filters and behaviors, after Session 6.
+
+## 6. Risks
+
+| Risk | Effect | Response |
+|---|---|---|
+| YouTube changes its markup or internal responses | Features stop working | Markup is in one module, unknown always means visible, and labels show what broke |
+| Cookies alone are not enough for continuations | Extra header or manual scrolling | Tested in Session 1, with two alternatives |
+| oEmbed is limited or refuses some videos | Some low-view videos stay visible | Limited queue and cache; accepted by design |
+| Subscribing to a small channel between refreshes | Its videos could be hidden for up to a day | Manual refresh; documented limitation |
+| Signing is rejected or delayed | No signed install | Unsigned fallback, tested in Session 1 if needed |
+| Private data in reports or fixtures | Exposure in git | Probe removes it at the source, and each session checks the diff |
+
+## 7. Requirement coverage
+
+| Requirement | Session |
+|---|---|
+| MV3, plain JavaScript, no build step | 1, then all |
+| Test the four assumptions first | 1 |
+| Loading from WSL; signing and fallback; credentials outside the repository | 1; reused in 5 and 6 |
+| Settings, page detection, registry, generated options, toggles | 2 |
+| CSS-only features without flash; `hide-home-shorts` | 2 |
+| Behaviors on navigation | 2 |
+| Single card markup module; re-evaluation of reused cards | 3 |
+| Dry-run labels with parsed data / with decisions | 3 / 5 |
+| Subscriptions: requests, continuations, scroll fallback, per account, daily and manual refresh | 4 |
+| Matching by ID, handle, name | 4, used in 5 |
+| oEmbed lookup; conservative hide decision; allowed surfaces; live and premieres visible | 5 |
+| Dry-run proven before hiding; hiding | 6 |
+| Adding features from the log | Repeatable session |
+
+## 8. Session prompts
+
+Paste each one into a new Claude Code session opened in this directory. Each is complete on its own.
+
+### Prompt for Session 1: Test the assumptions
+
+```text
+You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaScript, no build step, no framework) that removes nuisances from YouTube in Zen, a Firefox-based browser. The repository is /home/rodo/repos/yt-debloat, inside WSL. Zen runs on Windows. This is Session 1 of 6, "Test the assumptions". You have no memory of earlier sessions: everything you need is in the repository.
+
+BEFORE DOING ANYTHING ELSE
+1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
+2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
+3. Confirm that Session 0 met its acceptance criteria: docs/PLAN.md, docs/PROGRESS.md, docs/NUISANCES.md and CLAUDE.md exist, are committed on main, and docs/PROGRESS.md records my approval of the plan.
+4. Compare the documents with the code and report every mismatch to me before proceeding. If Session 0 is not complete, or a mismatch affects this work, stop and ask me how to continue.
+5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this session, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
+6. If there is nothing to resume, create, from main, the branch session-1-assumptions.
+
+WORKING RULES
+- docs/PLAN.md is the approved design, so do not run a separate planning or design workflow. Use the tdd skill for logic that can be listed as cases, and the systematic-debugging skill for any bug.
+- You cannot see my signed-in YouTube session or my browser. When you need evidence from the live site or from Zen, give me exact numbered steps and tell me the exact output to paste back. Then stop and wait for it. Never guess what the site returns or how its markup looks.
+- Never ask me to paste cookies, tokens, authorization headers, account identifiers, signing credentials or full page source. If I paste one by mistake, tell me and do not write it to any file.
+- Do not copy code from Unhook. Do not use the official YouTube Data API. Do not add features, settings or permissions that were not requested.
+- When information is missing or uncertain, videos stay visible.
+- Ask me to disable Unhook before any check in Zen.
+
+GOAL
+Replace four unverified assumptions with evidence before any other work depends on them:
+A1. Subscription continuation requests work with my session cookies alone.
+A2. We know the current YouTube selectors.
+A3. YouTube's oEmbed endpoint resolves channels reliably.
+A4. Zen accepts the chosen installation method.
+Section 2 of docs/PLAN.md lists what is already known and what to do if each one fails.
+
+SCOPE, IN THIS ORDER
+1. Repository setup: .gitignore (node_modules, packages, signed files, environment files), package.json with "private": true, scripts test (node --test), lint (web-ext lint on extension/) and package (web-ext build), and web-ext as the only development dependency.
+2. A minimal extension/ with Manifest V3, a fixed neutral add-on ID, browser_specific_settings.gecko.data_collection_permissions set to { "required": ["none"] }, only the storage permission and the host permission https://www.youtube.com/*, and one content script that sets data-ytdb-loaded on the html element. Add a test that checks these manifest rules.
+3. A4, loading: have me load extension/manifest.json in about:debugging through \\wsl.localhost\Ubuntu\home\rodo\repos\yt-debloat\extension\manifest.json, confirm the attribute in the console, change something, and reload it. Check in about:addons that access to youtube.com is granted. Only if loading or reloading fails, create scripts/sync-windows.sh to mirror extension/ to a dedicated folder on C:, and use that.
+4. A separate probe/ extension, never packaged with the real one, with a toolbar popup. Each button runs a probe in the content script of the active YouTube tab and shows a plain-text report for me to copy. Reports must be redacted at the source: no cookies, tokens, hashes, account identifiers or names of channels I subscribe to. Use counts, booleans, status codes, key names and structure.
+5. A1 probe: request /feed/channels with my cookies, extract ytInitialData and the page configuration, and follow continuation tokens through /youtubei/v1/browse until none remain, with a page limit and a pause between requests. First use cookies alone. Only if that fails, try variant B from docs/PLAN.md, the SAPISIDHASH authorization header computed locally, sent only to www.youtube.com, and never shown or stored. If the content script's fetch is rejected because of its origin, also try Firefox's content.fetch. Report the method, status codes, signed-in state, channels per page, total, how many have ID, handle and name, whether the end was reached, the key structure of the responses, and whether an account identifier exists and stays the same after a reload (as yes or no). Have me compare the total with /feed/channels scrolled to the end, using a console command you give me.
+6. A2 probe: on home, search and the watch-page sidebar, report which card elements exist and how many, plus simplified markup of a few representative cards: regular, low-view, livestream, premiere, Short, playlist or mix when present. Remove images, menus and icons, and replace titles with placeholders. Keep the view text, links and the attributes needed for selectors. Also report whether the card element's own data, reachable through wrappedJSObject, contains the channel ID. Identify the element that wraps the Shorts section on the home page.
+7. A3 probe: collect at least 20 videos under 1,000 views from the visible cards and query oEmbed for each, slowly. Report the status codes, how many returned a handle, a channel ID or only a name, and response times.
+8. A4, permanent install: write scripts/sign.sh, which reads credentials from ~/.config/yt-debloat/amo.env (outside the repository) and runs web-ext sign with the unlisted channel. Guide me through creating the addons.mozilla.org API credentials and that file with permissions 600. I do this and run the script in my own terminal, not in this conversation. You must never read that file. Then guide me through installing the signed .xpi in Zen and restarting it. If signing fails or stays pending, test the fallback: xpinstall.signatures.required set to false and an unsigned package. Explain that this weakens protection for the whole profile, and tell me how to undo it.
+9. Save sanitized fixtures from the real reports in test/fixtures/, and record the verdict for each assumption in docs/PLAN.md, replacing guesses with verified selectors and response shapes.
+
+EXCLUSIONS
+No feature registry, settings, options page, card filtering, subscription storage or hiding of anything.
+
+FILES EXPECTED
+.gitignore, package.json, package-lock.json (through npm only), extension/manifest.json, extension/src/content/main.js, probe/*, scripts/sign.sh, scripts/sync-windows.sh only if needed, test/manifest.test.js, test/fixtures/*, docs/*, CLAUDE.md.
+
+ACCEPTANCE CRITERIA
+You run:
+C1. npm test and npm run lint pass.
+C2. Nothing under probe/ is in the packaged extension.
+C3. No report, fixture or document contains cookies, tokens, hashes or account identifiers.
+C4. Each assumption has a recorded verdict with evidence, and docs/PLAN.md is updated. A failed assumption is an acceptable result if its alternative is chosen and the later sessions are revised.
+C5. Sanitized card fixtures exist for home, search and the watch sidebar, and the home Shorts selector is recorded.
+I perform in Zen:
+R1. The extension loads and reloads from WSL or from the mirror.
+R2. The subscription probe reaches the last page and its total matches the real page, or the failure of both variants is recorded.
+R3. The card probe was run on all three surfaces, and oEmbed on at least 20 low-view videos.
+R4. A permanent install, signed or fallback, survives a Zen restart.
+
+FINISHING
+1. Run npm test and npm run lint, and show me the commands and their results.
+2. Guide me through the manual checks one at a time: exact steps, what I should see, and what to report. Wait for my answer after each one. If one fails, find the cause, fix it, and repeat the affected checks.
+3. Add an entry for Session 1 to docs/PROGRESS.md, marked as awaiting confirmation, with: what was completed, files changed, decisions and their reasons, verified findings about YouTube or Zen, deviations from the plan, test results, the result of each acceptance criterion with its evidence, known problems, and what the next session needs to know.
+4. Revise docs/PLAN.md, including every remaining session prompt and the repeatable feature prompt, wherever something learned here affects them. Keep each prompt complete and usable on its own. Update CLAUDE.md if commands or conventions changed.
+5. Review the full diff for credentials, cookies, tokens, account identifiers and personal data.
+6. Show me the list of acceptance criteria with their status and ask for my explicit approval to commit and merge. After I approve, mark the entry as complete, commit on the branch without a Co-Authored-By trailer, then switch to main and run git merge --ff-only with the branch. Show the resulting git log. Never skip hooks.
+
+Do not record Session 1 as complete while any acceptance criterion is unmet or unconfirmed by me. If we stop early, mark it as incomplete in docs/PROGRESS.md, record exactly where the work stopped, what is verified, what is not, and the next step to resume, and commit that on the branch without merging. Do not begin the next session.
+```
+
+### Prompt for Session 2: Core and first feature
+
+```text
+You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaScript, no build step, no framework) that removes nuisances from YouTube in Zen, a Firefox-based browser. The repository is /home/rodo/repos/yt-debloat, inside WSL. Zen runs on Windows. This is Session 2 of 6, "Core and first feature". You have no memory of earlier sessions: everything you need is in the repository.
+
+BEFORE DOING ANYTHING ELSE
+1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
+2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
+3. Confirm that every Session 1 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. In particular, find the verified installation method and the verified selector for the Shorts section on the home page.
+4. Compare the documents with the code and report every mismatch to me before proceeding. If Session 1 is not complete, or a mismatch affects this work, stop and ask me how to continue.
+5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this session, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
+6. If there is nothing to resume, create, from main, the branch session-2-core.
+
+WORKING RULES
+- docs/PLAN.md is the approved design, so do not run a separate planning or design workflow. Use the tdd skill for logic that can be listed as cases, and the systematic-debugging skill for any bug.
+- You cannot see my signed-in YouTube session or my browser. When you need evidence from the live site or from Zen, give me exact numbered steps and tell me the exact output to paste back. Then stop and wait for it. Never guess what the site returns or how its markup looks.
+- Never ask me to paste cookies, tokens, authorization headers, account identifiers, signing credentials or full page source. If I paste one by mistake, tell me and do not write it to any file.
+- Do not copy code from Unhook. Do not use the official YouTube Data API. Do not add features, settings or permissions that were not requested.
+- When information is missing or uncertain, videos stay visible.
+- Ask me to disable Unhook before any check in Zen.
+
+GOAL
+Build the core so that a CSS-only feature costs one registry entry and one CSS rule, and prove it with the first real feature: hiding the Shorts section on the home page.
+
+SCOPE
+Follow sections 3.1 to 3.5 of docs/PLAN.md.
+1. extension/src/core/registry.js: validates feature entries (unique kebab-case ID, type css, card-filter or behavior, name, description, defaultEnabled) and looks them up by type. extension/src/features/registry.js holds the list.
+2. extension/src/core/settings.js: loads and saves the settings object in storage.local, applies defaults for missing IDs, ignores unknown ones, and reports changes to open tabs.
+3. extension/src/core/page.js: page detection from the URL (home, search, watch, channel, playlist, history, subscriptions, shorts, other), updated on YouTube's single-page navigation and written to data-ytdb-page on the html element.
+4. extension/src/core/css-flags.js and extension/src/features/features.css: a static stylesheet injected by the manifest at document_start, switched by data-ytdb-<id> attributes on the html element. Because extension storage is asynchronous, mirror the enabled CSS feature IDs in the page's localStorage, read them synchronously at document_start, and then correct them from storage.local.
+5. extension/src/core/behaviors.js: starts behaviors on each navigation and runs their cleanup. Test it with a fake behavior. Do not ship one.
+6. extension/src/options/: a page generated entirely from the registry, with one toggle per feature, used both as the options page and as the toolbar popup.
+7. The feature hide-home-shorts, using the selector verified in Session 1, limited to the home page and enabled by default.
+8. A consistency test: every CSS feature has a rule and every rule has a feature, every card filter or behavior has an implementation listed in the manifest, and every script in the manifest exists.
+
+EXCLUSIONS
+No card reading, view counts, subscriptions, oEmbed or any feature other than hide-home-shorts. Do not hide Shorts anywhere except in the home page section.
+
+FILES EXPECTED
+extension/manifest.json, extension/src/core/registry.js, settings.js, page.js, css-flags.js and behaviors.js, extension/src/features/registry.js and features.css, extension/src/content/main.js, extension/src/options/options.html, options.js and options.css, test/registry.test.js, test/settings.test.js, test/page.test.js, test/css-flags.test.js, test/behaviors.test.js, test/consistency.test.js, docs/*, CLAUDE.md.
+
+ACCEPTANCE CRITERIA
+You run:
+C1. npm test and npm run lint pass, covering registry validation, setting defaults, URL-to-page mapping, CSS flags, behavior cleanup and consistency.
+C2. hide-home-shorts consists of exactly one registry entry and one CSS rule.
+C3. The options page contains no hard-coded feature.
+I perform in Zen:
+R1. The Shorts section is gone from the home page, with no visible flash over 5 reloads.
+R2. Turning the toggle off and on takes effect in an open YouTube tab without reloading it.
+R3. It still works after going from home to a video and back without a page reload, and Shorts elsewhere are unaffected.
+R4. The setting survives a tab reload, and a Zen restart when permanently installed. Guide me through a new permanent install with the method proven in Session 1. I run any signing in my own terminal, and you never read the credentials file.
+
+FINISHING
+1. Run npm test and npm run lint, and show me the commands and their results.
+2. Guide me through the manual checks one at a time: exact steps, what I should see, and what to report. Wait for my answer after each one. If one fails, find the cause, fix it, and repeat the affected checks.
+3. Add an entry for Session 2 to docs/PROGRESS.md, marked as awaiting confirmation, with: what was completed, files changed, decisions and their reasons, verified findings about YouTube or Zen, deviations from the plan, test results, the result of each acceptance criterion with its evidence, known problems, and what the next session needs to know.
+4. Revise docs/PLAN.md, including every remaining session prompt and the repeatable feature prompt, wherever something learned here affects them. Keep each prompt complete and usable on its own. Update CLAUDE.md if commands or conventions changed.
+5. Review the full diff for credentials, cookies, tokens, account identifiers and personal data.
+6. Show me the list of acceptance criteria with their status and ask for my explicit approval to commit and merge. After I approve, mark the entry as complete, commit on the branch without a Co-Authored-By trailer, then switch to main and run git merge --ff-only with the branch. Show the resulting git log. Never skip hooks.
+
+Do not record Session 2 as complete while any acceptance criterion is unmet or unconfirmed by me. If we stop early, mark it as incomplete in docs/PROGRESS.md, record exactly where the work stopped, what is verified, what is not, and the next step to resume, and commit that on the branch without merging. Do not begin the next session.
+```
+
+### Prompt for Session 3: Card reading
+
+```text
+You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaScript, no build step, no framework) that removes nuisances from YouTube in Zen, a Firefox-based browser. The repository is /home/rodo/repos/yt-debloat, inside WSL. Zen runs on Windows. This is Session 3 of 6, "Card reading". You have no memory of earlier sessions: everything you need is in the repository.
+
+BEFORE DOING ANYTHING ELSE
+1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
+2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
+3. Confirm that every Session 2 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. Also locate the card fixtures and verified selectors recorded in Session 1.
+4. Compare the documents with the code and report every mismatch to me before proceeding. If Session 2 is not complete, or a mismatch affects this work, stop and ask me how to continue.
+5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this session, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
+6. If there is nothing to resume, create, from main, the branch session-3-cards.
+
+WORKING RULES
+- docs/PLAN.md is the approved design, so do not run a separate planning or design workflow. Use the tdd skill for logic that can be listed as cases, and the systematic-debugging skill for any bug.
+- You cannot see my signed-in YouTube session or my browser. When you need evidence from the live site or from Zen, give me exact numbered steps and tell me the exact output to paste back. Then stop and wait for it. Never guess what the site returns or how its markup looks.
+- Never ask me to paste cookies, tokens, authorization headers, account identifiers, signing credentials or full page source. If I paste one by mistake, tell me and do not write it to any file.
+- Do not copy code from Unhook. Do not use the official YouTube Data API. Do not add features, settings or permissions that were not requested.
+- When information is missing or uncertain, videos stay visible.
+- Ask me to disable Unhook before any check in Zen.
+
+GOAL
+Read every video card correctly on the home page, in search results and in the watch-page sidebar, and show the parsed data as a label on each card. Nothing is hidden.
+
+SCOPE
+Follow section 3.5 of docs/PLAN.md.
+1. extension/src/core/view-count.js: converts English view text to an integer, or null when it is not certain. Watching and waiting counts are not view counts.
+2. extension/src/core/card-reader.js: the only module that knows YouTube's video card markup. It finds card elements and returns videoId, viewCount, viewText, channelId, handle, channelName, surface (home, search, watch-sidebar, other) and kind (video, live, premiere, short, other, unknown). Anything uncertain is null or unknown. Take the surface from the card's container, because YouTube keeps earlier pages in the document.
+3. extension/src/core/card-watcher.js: detects new cards and cards whose content changed, using a MutationObserver and a fingerprint per element. YouTube loads cards dynamically and may reuse their elements, so when the content changes, clear the old result immediately and evaluate again. Never mark a card as permanently processed. Discard asynchronous results whose fingerprint no longer matches. Ignore our own attribute changes.
+4. extension/src/core/card-pipeline.js: passes each card to the enabled card filters. There are none yet, so test it with a fake filter. It applies no hiding.
+5. Dry-run labels in extension/src/core/core.css, drawn with a pseudo-element from a data-ytdb-label attribute, without inserting nodes into the cards. Add a dry-run switch to the options page, on by default.
+6. Add jsdom as a development dependency to test the reader and the watcher against the fixtures.
+If a fixture from Session 1 no longer matches the site, get new sanitized evidence from me before changing selectors.
+
+EXCLUSIONS
+No subscriptions, oEmbed, hide or keep decisions, or code that hides cards.
+
+FILES EXPECTED
+extension/src/core/view-count.js, card-reader.js, card-watcher.js, card-pipeline.js and core.css, extension/src/content/main.js, extension/src/options/*, extension/manifest.json, package.json, package-lock.json (through npm only), test/view-count.test.js, test/card-reader.test.js, test/card-watcher.test.js, test/card-pipeline.test.js, test/fixtures/*, docs/*, CLAUDE.md.
+
+ACCEPTANCE CRITERIA
+You run:
+C1. npm test and npm run lint pass. Parser cases include "No views", "1 view", "999 views", "1K views", "1.2K views", "1,234 views", "2.5M views", "12 watching", "5 waiting", "Premieres ...", empty text and text in another language.
+C2. Tests prove that a reused card element with new content is read again, and that a late asynchronous result for old content is discarded.
+C3. No file other than card-reader.js contains video card selectors, except features.css, whose rules may target page sections.
+I perform in Zen:
+R1. On each of the three surfaces, 15 consecutive labels match what the card shows. No wrong number is accepted. Unknown values are allowed and must be recorded.
+R2. At least one livestream and one premiere have the right kind. If I cannot find one, record that as unverified and ask me whether I accept it.
+R3. Labels stay correct after scrolling, changing the topic chips on the home page, and moving between videos.
+R4. Turning dry-run off removes every label, and no card is hidden at any time.
+
+FINISHING
+1. Run npm test and npm run lint, and show me the commands and their results.
+2. Guide me through the manual checks one at a time: exact steps, what I should see, and what to report. Wait for my answer after each one. If one fails, find the cause, fix it, and repeat the affected checks.
+3. Add an entry for Session 3 to docs/PROGRESS.md, marked as awaiting confirmation, with: what was completed, files changed, decisions and their reasons, verified findings about YouTube or Zen, deviations from the plan, test results, the result of each acceptance criterion with its evidence, known problems, and what the next session needs to know.
+4. Revise docs/PLAN.md, including every remaining session prompt and the repeatable feature prompt, wherever something learned here affects them. Keep each prompt complete and usable on its own. Update CLAUDE.md if commands or conventions changed.
+5. Review the full diff for credentials, cookies, tokens, account identifiers and personal data.
+6. Show me the list of acceptance criteria with their status and ask for my explicit approval to commit and merge. After I approve, mark the entry as complete, commit on the branch without a Co-Authored-By trailer, then switch to main and run git merge --ff-only with the branch. Show the resulting git log. Never skip hooks.
+
+Do not record Session 3 as complete while any acceptance criterion is unmet or unconfirmed by me. If we stop early, mark it as incomplete in docs/PROGRESS.md, record exactly where the work stopped, what is verified, what is not, and the next step to resume, and commit that on the branch without merging. Do not begin the next session.
+```
+
+### Prompt for Session 4: Subscriptions
+
+```text
+You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaScript, no build step, no framework) that removes nuisances from YouTube in Zen, a Firefox-based browser. The repository is /home/rodo/repos/yt-debloat, inside WSL. Zen runs on Windows. This is Session 4 of 6, "Subscriptions". You have no memory of earlier sessions: everything you need is in the repository.
+
+BEFORE DOING ANYTHING ELSE
+1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
+2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
+3. Confirm that every Session 3 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. Also find the Session 1 verdict on continuation requests, the verified response shapes and the verified account identifier.
+4. Compare the documents with the code and report every mismatch to me before proceeding. If Session 3 is not complete, or a mismatch affects this work, stop and ask me how to continue.
+5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this session, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
+6. If there is nothing to resume, create, from main, the branch session-4-subscriptions.
+
+WORKING RULES
+- docs/PLAN.md is the approved design, so do not run a separate planning or design workflow. Use the tdd skill for logic that can be listed as cases, and the systematic-debugging skill for any bug.
+- You cannot see my signed-in YouTube session or my browser. When you need evidence from the live site or from Zen, give me exact numbered steps and tell me the exact output to paste back. Then stop and wait for it. Never guess what the site returns or how its markup looks.
+- Never ask me to paste cookies, tokens, authorization headers, account identifiers, signing credentials or full page source. If I paste one by mistake, tell me and do not write it to any file.
+- Do not copy code from Unhook. Do not use the official YouTube Data API. Do not add features, settings or permissions that were not requested.
+- When information is missing or uncertain, videos stay visible.
+- Ask me to disable Unhook before any check in Zen.
+
+GOAL
+Keep a local list of the channels I subscribe to that is either confirmed complete or treated as unusable.
+
+SCOPE
+Follow section 3.6 of docs/PLAN.md.
+1. extension/src/core/subs-parse.js: extracts channels (ID, handle, name) and continuation tokens from ytInitialData and from continuation responses, and reports unrecognized responses instead of ignoring them.
+2. extension/src/core/subs-fetch.js: requests youtube.com/feed/channels with my existing session cookies and follows continuation tokens through the internal browse endpoint until none remain, using the method proven in Session 1. It has timeouts, a page limit, a pause between requests and protection against repeated tokens. If Session 1 proved that requests cannot work, omit this file and make the scroll fallback the only source.
+3. extension/src/core/subs-scroll.js: the fallback. While I scroll /feed/channels to the end, the extension collects the channels and shows progress. The list is complete only when the end is reached and no loading element remains.
+4. extension/src/core/subs-store.js: storage separated by account, under a shortened hash of the account identifier. A new list replaces the old one only if it is confirmed complete. Refresh when it is more than 24 hours old and a YouTube tab is open, with a lease so several tabs do not repeat the work. Trust a complete list for at most 7 days. Matching goes by channel ID, then handle, then name, with normalized handles.
+5. Options page: number of channels, source, date, last error, a manual refresh button, instructions for the scroll fallback, and a small check that tells me whether a given handle or name is in the list. If there is no open YouTube tab, explain that one is needed.
+"Confirmed complete" is defined in section 3.6 of docs/PLAN.md. Signed-out responses, an account change midway, unrecognized responses and errors never count as complete.
+
+EXCLUSIONS
+No oEmbed, hide decisions, hiding or any other use of the list. Never store or display cookies, tokens, authorization values or the unhashed account identifier.
+
+FILES EXPECTED
+extension/src/core/subs-parse.js, subs-fetch.js, subs-scroll.js and subs-store.js, extension/src/content/main.js, extension/src/options/*, extension/manifest.json, test/subs-parse.test.js, test/subs-fetch.test.js, test/subs-scroll.test.js, test/subs-store.test.js, test/fixtures/* (with invented channels in the real structure), docs/*, CLAUDE.md.
+
+ACCEPTANCE CRITERIA
+You run:
+C1. npm test and npm run lint pass, covering several pages, a failure midway, a signed-out response, an account change midway, an unrecognized response, a repeated token, and the 24-hour and 7-day limits.
+C2. Tests prove that a failed or partial refresh never replaces a complete list.
+C3. Tests prove that two accounts never share or overwrite data.
+C4. Tests prove the matching order, including non-Latin handles.
+I perform in Zen:
+R1. The count in the options page equals the count on /feed/channels scrolled to the end, using a console command you give me.
+R2. Five channels I choose, including the last one on that page, are found by the check in the options page.
+R3. Manual refresh works, and without a YouTube tab it explains what to do.
+R4. The scroll fallback produces the same count.
+R5. A list made artificially old, with steps you give me, refreshes by itself when I open YouTube.
+
+FINISHING
+1. Run npm test and npm run lint, and show me the commands and their results.
+2. Guide me through the manual checks one at a time: exact steps, what I should see, and what to report. Wait for my answer after each one. If one fails, find the cause, fix it, and repeat the affected checks.
+3. Add an entry for Session 4 to docs/PROGRESS.md, marked as awaiting confirmation, with: what was completed, files changed, decisions and their reasons, verified findings about YouTube or Zen, deviations from the plan, test results, the result of each acceptance criterion with its evidence, known problems, and what the next session needs to know.
+4. Revise docs/PLAN.md, including every remaining session prompt and the repeatable feature prompt, wherever something learned here affects them. Keep each prompt complete and usable on its own. Update CLAUDE.md if commands or conventions changed.
+5. Review the full diff for credentials, cookies, tokens, account identifiers and personal data.
+6. Show me the list of acceptance criteria with their status and ask for my explicit approval to commit and merge. After I approve, mark the entry as complete, commit on the branch without a Co-Authored-By trailer, then switch to main and run git merge --ff-only with the branch. Show the resulting git log. Never skip hooks.
+
+Do not record Session 4 as complete while any acceptance criterion is unmet or unconfirmed by me. If we stop early, mark it as incomplete in docs/PROGRESS.md, record exactly where the work stopped, what is verified, what is not, and the next step to resume, and commit that on the branch without merging. Do not begin the next session.
+```
+
+### Prompt for Session 5: View filter in dry-run
+
+```text
+You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaScript, no build step, no framework) that removes nuisances from YouTube in Zen, a Firefox-based browser. The repository is /home/rodo/repos/yt-debloat, inside WSL. Zen runs on Windows. This is Session 5 of 6, "View filter in dry-run". You have no memory of earlier sessions: everything you need is in the repository.
+
+BEFORE DOING ANYTHING ELSE
+1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
+2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
+3. Confirm that every acceptance criterion of Sessions 3 and 4 is recorded as met in docs/PROGRESS.md with evidence, that their branches are merged into main, and that npm test and npm run lint pass now.
+4. Compare the documents with the code and report every mismatch to me before proceeding. If Session 4 is not complete, or a mismatch affects this work, stop and ask me how to continue.
+5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this session, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
+6. If there is nothing to resume, create, from main, the branch session-5-dry-run.
+
+WORKING RULES
+- docs/PLAN.md is the approved design, so do not run a separate planning or design workflow. Use the tdd skill for logic that can be listed as cases, and the systematic-debugging skill for any bug.
+- You cannot see my signed-in YouTube session or my browser. When you need evidence from the live site or from Zen, give me exact numbered steps and tell me the exact output to paste back. Then stop and wait for it. Never guess what the site returns or how its markup looks.
+- Never ask me to paste cookies, tokens, authorization headers, account identifiers, signing credentials or full page source. If I paste one by mistake, tell me and do not write it to any file.
+- Do not copy code from Unhook. Do not use the official YouTube Data API. Do not add features, settings or permissions that were not requested.
+- When information is missing or uncertain, videos stay visible.
+- Ask me to disable Unhook before any check in Zen.
+
+GOAL
+Decide correctly for every card whether it should be hidden, and show that decision on a label. Nothing is hidden in this session.
+The rule: hide a video with fewer than 1,000 views only when it comes from a channel I am not subscribed to.
+
+SCOPE
+Follow section 3.7 of docs/PLAN.md.
+1. extension/src/features/low-views.js: a pure function that applies the decision table in order. It returns hide only when the view count was read and is below 1,000, the subscription list is confirmed complete for the current account, the channel is resolved by ID or handle, and it does not match any subscription by ID, handle or name. In every other case it returns keep with a reason. Livestreams, premieres and Shorts are always kept. It applies only to the home page, search results and the watch-page sidebar, not to channel pages, playlists or history. A matching name proves a subscription, but a name that does not match leaves the channel unresolved.
+2. extension/src/core/channel-lookup.js: for low-view cards whose channel is still unresolved, looks up the video through YouTube's oEmbed endpoint. At most 2 requests at a time, with a timeout, backoff on 429, a cache by video ID and a temporary memory of failures. When a result arrives, the card is evaluated again only if its content has not changed.
+3. Labels that show the parsed data, the decision and the reason.
+4. extension/src/core/decision-log.js: while dry-run is on, keeps the latest 500 distinct decisions for low-view cards locally, with video ID, view text, parsed count, channel, surface, decision, reason and date. The options page can show a report that I can copy, and can clear it.
+5. Register the feature with its own toggle.
+6. A permanently installed dry-run build for the proving period, using the method proven in Session 1. I run any signing in my own terminal, and you never read the credentials file.
+
+EXCLUSIONS
+No code that hides cards, no setting for the threshold, no other surfaces and no other features. Turning dry-run off in this version only removes the labels, and the options page must say that hiding is not available yet.
+
+FILES EXPECTED
+extension/src/features/low-views.js and registry.js, extension/src/core/channel-lookup.js, decision-log.js and card-pipeline.js, extension/src/content/main.js, extension/src/options/*, extension/manifest.json, test/low-views.test.js, test/channel-lookup.test.js, test/decision-log.test.js, test/card-pipeline.test.js, docs/*, CLAUDE.md.
+
+ACCEPTANCE CRITERIA
+You run:
+C1. npm test and npm run lint pass. Every row of the decision table has a test, including exactly 999 and exactly 1,000 views.
+C2. No code path hides a card.
+C3. Tests prove that lookups are limited, cached and never made for cards that do not need them.
+I perform in Zen:
+R1. On each of the three surfaces, 15 consecutive labels have the correct decision.
+R2. A low-view video from a channel I subscribe to is kept with the reason "subscribed". If none appears, help me find one through search.
+R3. Channel, playlist and history pages show no hide decision.
+R4. The dry-run build is permanently installed and still works after a Zen restart.
+
+When you finish, remind me that Session 6 requires at least 2 days of normal use in dry-run, and that I should write any wrong label in docs/NUISANCES.md.
+
+FINISHING
+1. Run npm test and npm run lint, and show me the commands and their results.
+2. Guide me through the manual checks one at a time: exact steps, what I should see, and what to report. Wait for my answer after each one. If one fails, find the cause, fix it, and repeat the affected checks.
+3. Add an entry for Session 5 to docs/PROGRESS.md, marked as awaiting confirmation, with: what was completed, files changed, decisions and their reasons, verified findings about YouTube or Zen, deviations from the plan, test results, the result of each acceptance criterion with its evidence, known problems, and what the next session needs to know.
+4. Revise docs/PLAN.md, including every remaining session prompt and the repeatable feature prompt, wherever something learned here affects them. Keep each prompt complete and usable on its own. Update CLAUDE.md if commands or conventions changed.
+5. Review the full diff for credentials, cookies, tokens, account identifiers and personal data.
+6. Show me the list of acceptance criteria with their status and ask for my explicit approval to commit and merge. After I approve, mark the entry as complete, commit on the branch without a Co-Authored-By trailer, then switch to main and run git merge --ff-only with the branch. Show the resulting git log. Never skip hooks.
+
+Do not record Session 5 as complete while any acceptance criterion is unmet or unconfirmed by me. If we stop early, mark it as incomplete in docs/PROGRESS.md, record exactly where the work stopped, what is verified, what is not, and the next step to resume, and commit that on the branch without merging. Do not begin the next session.
+```
+
+### Prompt for Session 6: Enable hiding
+
+```text
+You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaScript, no build step, no framework) that removes nuisances from YouTube in Zen, a Firefox-based browser. The repository is /home/rodo/repos/yt-debloat, inside WSL. Zen runs on Windows. This is Session 6 of 6, "Enable hiding". You have no memory of earlier sessions: everything you need is in the repository.
+
+BEFORE DOING ANYTHING ELSE
+1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
+2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
+3. Confirm that every Session 5 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. Then ask me whether I have used the dry-run build normally for at least 2 days. If not, stop.
+4. Compare the documents with the code and report every mismatch to me before proceeding. If Session 5 is not complete, or a mismatch affects this work, stop and ask me how to continue.
+5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this session, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
+6. If there is nothing to resume, create, from main, the branch session-6-hiding.
+
+WORKING RULES
+- docs/PLAN.md is the approved design, so do not run a separate planning or design workflow. Use the tdd skill for logic that can be listed as cases, and the systematic-debugging skill for any bug.
+- You cannot see my signed-in YouTube session or my browser. When you need evidence from the live site or from Zen, give me exact numbered steps and tell me the exact output to paste back. Then stop and wait for it. Never guess what the site returns or how its markup looks.
+- Never ask me to paste cookies, tokens, authorization headers, account identifiers, signing credentials or full page source. If I paste one by mistake, tell me and do not write it to any file.
+- Do not copy code from Unhook. Do not use the official YouTube Data API. Do not add features, settings or permissions that were not requested.
+- When information is missing or uncertain, videos stay visible.
+- Ask me to disable Unhook before any check in Zen.
+
+GOAL
+Prove that the dry-run decisions are right, and only then hide the videos it marks: those with fewer than 1,000 views from channels I am not subscribed to.
+
+SCOPE, IN THIS ORDER
+1. Ask me to open the decision report in the options page and paste it here, along with any wrong labels I noted in docs/NUISANCES.md. Do not save the report in the repository, because it reflects my activity.
+2. Review it with me. Point out suspicious entries, and have me check would-hide videos: real view count, channel, and whether I am subscribed. The sample must cover at least 30 distinct would-hide videos, or all of them if there are fewer.
+3. For each error, find the cause and write a failing regression test before fixing it. If a fix changes a decision, check the affected cases again in dry-run. Do not continue while any wrong hide is unexplained.
+4. Ask for my explicit approval to enable hiding, and wait for it.
+5. Add the hide action to extension/src/core/card-pipeline.js, with an attribute on the outer card element and a static rule in extension/src/core/core.css. It applies only when dry-run is off and the decision is hide. When a card's content changes, remove the attribute at once and evaluate again. Turning the feature off or dry-run on must restore every card without reloading.
+6. Keep dry-run on by default, so that I turn it off myself. Update the text in the options page.
+7. Release version 1.0.0 with the permanent installation method proven in Session 1. I run any signing in my own terminal, and you never read the credentials file.
+8. Check that the repeatable feature prompt in docs/PLAN.md matches the final code, following it as if you had no other context.
+
+EXCLUSIONS
+No new features, new surfaces, setting for the threshold or changes to the subscription method, except to fix errors found in the review.
+
+FILES EXPECTED
+extension/src/core/card-pipeline.js and core.css, extension/src/options/*, extension/manifest.json, package.json, package-lock.json (through npm only), test/card-pipeline.test.js, other source and test files only for errors found in the review, docs/*, CLAUDE.md.
+
+ACCEPTANCE CRITERIA
+You run:
+C1. The dry-run report covers at least 2 days and 30 distinct would-hide videos with no wrong hide. If there are fewer than 30, all were checked and I explicitly accepted the smaller sample.
+C2. Every error found has a regression test, and the affected cases were checked again in dry-run.
+C3. npm test and npm run lint pass, including tests that hidden cards reappear when their content changes, the feature is turned off, or dry-run is turned on.
+I perform in Zen:
+R1. With dry-run on, I choose 5 videos marked to hide. When I turn it off, they disappear.
+R2. Turning dry-run on, or the feature off, brings them back without reloading.
+R3. No livestream, premiere or video from a subscribed channel is missing, and scrolling keeps loading content without broken gaps.
+R4. Version 1.0.0 is permanently installed and works after a Zen restart.
+
+FINISHING
+1. Run npm test and npm run lint, and show me the commands and their results.
+2. Guide me through the manual checks one at a time: exact steps, what I should see, and what to report. Wait for my answer after each one. If one fails, find the cause, fix it, and repeat the affected checks.
+3. Add an entry for Session 6 to docs/PROGRESS.md, marked as awaiting confirmation, with: what was completed, files changed, decisions and their reasons, verified findings about YouTube or Zen, deviations from the plan, test results, the result of each acceptance criterion with its evidence, known problems, and what the next session needs to know.
+4. Revise docs/PLAN.md, including every remaining session prompt and the repeatable feature prompt, wherever something learned here affects them. Keep each prompt complete and usable on its own. Update CLAUDE.md if commands or conventions changed.
+5. Review the full diff for credentials, cookies, tokens, account identifiers and personal data.
+6. Show me the list of acceptance criteria with their status and ask for my explicit approval to commit and merge. After I approve, mark the entry as complete, commit on the branch without a Co-Authored-By trailer, then switch to main and run git merge --ff-only with the branch. Show the resulting git log. Never skip hooks.
+
+Do not record Session 6 as complete while any acceptance criterion is unmet or unconfirmed by me. If we stop early, mark it as incomplete in docs/PROGRESS.md, record exactly where the work stopped, what is verified, what is not, and the next step to resume, and commit that on the branch without merging. Do not begin the next session.
+```
+
+### Prompt for the repeatable feature session
+
+Replace the marked block with the feature before pasting.
+
+```text
+You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaScript, no build step, no framework) that removes nuisances from YouTube in Zen, a Firefox-based browser. The repository is /home/rodo/repos/yt-debloat, inside WSL. Zen runs on Windows. This is a repeatable feature session. You have no memory of earlier sessions: everything you need is in the repository.
+
+BEFORE DOING ANYTHING ELSE
+1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
+2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
+3. Confirm that the most recent session in docs/PROGRESS.md is recorded as complete with all its acceptance criteria met, that its branch is merged into main, and that npm test and npm run lint pass now.
+4. Compare the documents with the code and report every mismatch to me before proceeding. If the previous session is not complete, or a mismatch affects this work, stop and ask me how to continue.
+5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this same feature, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
+6. If there is nothing to resume, create, from main, the branch feature-<short-name>.
+
+WORKING RULES
+- docs/PLAN.md is the approved design, so do not run a separate planning or design workflow. Use the tdd skill for logic that can be listed as cases, and the systematic-debugging skill for any bug.
+- You cannot see my signed-in YouTube session or my browser. When you need evidence from the live site or from Zen, give me exact numbered steps and tell me the exact output to paste back. Then stop and wait for it. Never guess what the site returns or how its markup looks.
+- Never ask me to paste cookies, tokens, authorization headers, account identifiers, signing credentials or full page source. If I paste one by mistake, tell me and do not write it to any file.
+- Do not copy code from Unhook. Do not use the official YouTube Data API. Do not add features, settings or permissions that were not requested.
+- When information is missing or uncertain, videos stay visible.
+- Ask me to disable Unhook before any check in Zen.
+
+THE FEATURE I WANT
+>>> DESCRIBE THE FEATURE HERE, REPLACING THESE LINES <<<
+Page or pages:
+What bothers me:
+What I want to happen instead:
+Entry in docs/NUISANCES.md, if any:
+>>> END OF THE DESCRIPTION <<<
+
+If the description above is empty or still contains the placeholder text, ask me for it and stop.
+
+GOAL
+Add exactly this one feature, isolated from the others and with its own toggle.
+
+SCOPE
+1. Restate the behavior in one or two sentences, including where it must not apply. Ask me only what would change the implementation.
+2. Choose the simplest type from section 3.3 of docs/PLAN.md and tell me why:
+   - CSS-only: one registry entry and one rule in features.css.
+   - Card filter: a registry entry, one file in extension/src/features/ and one manifest line. It receives a normalized card and returns hide or keep with a reason.
+   - Behavior: a registry entry, one file in extension/src/features/ and one manifest line. It runs on page navigation and returns a cleanup function if needed.
+   CSS-only features require Session 2 to be complete. Card filters and behaviors require Session 6. If the requirement is not met, stop and tell me.
+3. If it needs markup that is not already verified in the repository, get it from me: give me an exact console command that prints a small, sanitized piece of the page, and wait for the output.
+4. Agree the acceptance criteria with me before coding. At minimum: it works on the requested pages, it does not affect others, it survives navigation without a page reload, its toggle takes effect without reloading, and a CSS-only feature causes no flash.
+5. Implement it, with automated tests for any logic. For a card filter, have me check its labels in dry-run on every affected page before it hides anything.
+6. If the feature needs a change in the core, explain why and get my approval first. Only card-reader.js may know video card markup.
+7. Mark the entry in docs/NUISANCES.md as done, or add it if it was missing.
+8. Increase the version and guide me through a new permanent install with the method recorded in docs/PROGRESS.md. I run any signing in my own terminal, and you never read the credentials file.
+
+EXCLUSIONS
+No other features, extra settings, new permissions or unrelated refactoring. If you notice another nuisance or improvement, mention it at the end without implementing it.
+
+FILES EXPECTED
+extension/src/features/registry.js, and either extension/src/features/features.css or a new file in extension/src/features/, extension/manifest.json, a test when there is logic, docs/PROGRESS.md, docs/NUISANCES.md, and docs/PLAN.md only if something learned affects it.
+
+ACCEPTANCE CRITERIA
+You run:
+C1. npm test and npm run lint pass, including the consistency test.
+C2. The diff contains only this feature.
+I perform in Zen:
+R1. The criteria we agreed in step 4 are met.
+R2. The features that already existed on the affected pages still work.
+R3. The new version is permanently installed.
+
+FINISHING
+1. Run npm test and npm run lint, and show me the commands and their results.
+2. Guide me through the manual checks one at a time: exact steps, what I should see, and what to report. Wait for my answer after each one. If one fails, find the cause, fix it, and repeat the affected checks.
+3. Add an entry for the feature session to docs/PROGRESS.md, marked as awaiting confirmation, with: what was completed, files changed, decisions and their reasons, verified findings about YouTube or Zen, deviations from the plan, test results, the result of each acceptance criterion with its evidence, known problems, and what the next session needs to know.
+4. Revise docs/PLAN.md, including any remaining session prompt and the repeatable feature prompt, wherever something learned here affects them. Keep each prompt complete and usable on its own. Update CLAUDE.md if commands or conventions changed.
+5. Review the full diff for credentials, cookies, tokens, account identifiers and personal data.
+6. Show me the list of acceptance criteria with their status and ask for my explicit approval to commit and merge. After I approve, mark the entry as complete, commit on the branch without a Co-Authored-By trailer, then switch to main and run git merge --ff-only with the branch. Show the resulting git log. Never skip hooks.
+
+Do not record the feature session as complete while any acceptance criterion is unmet or unconfirmed by me. If we stop early, mark it as incomplete in docs/PROGRESS.md, record exactly where the work stopped, what is verified, what is not, and the next step to resume, and commit that on the branch without merging. Do not begin another feature.
+```

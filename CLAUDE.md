@@ -1,0 +1,38 @@
+# yt-debloat
+
+Personal browser extension that removes nuisances from YouTube in Zen (Firefox-based, on Windows). It grows one feature at a time, from real annoyances logged by the user.
+
+**Before doing anything else, read `docs/PLAN.md` and `docs/PROGRESS.md`.** The plan holds the design and the session prompts. The progress file holds what is actually done and verified. Report any mismatch between them and the code before proceeding.
+
+## Fixed decisions
+
+- Manifest V3 WebExtension in plain JavaScript. No build step, no framework, nothing from npm in the shipped extension.
+- Never copy code from Unhook (All Rights Reserved). Never use the official YouTube Data API.
+- Three feature types: `css`, `card-filter`, `behavior`. Each has a registry entry and its own toggle. The options page is generated from the registry.
+- Only `extension/src/core/card-reader.js` may know YouTube's video card markup.
+- Cards are re-evaluated when their content changes, never permanently marked as processed.
+- When data is missing or uncertain, the video stays visible. Livestreams and premieres always stay visible.
+- Dry-run must be proven correct before any card filter hides anything.
+- Do not invent features, settings or permissions. Ideas go to the user, not into the code.
+
+## Conventions
+
+- Extension code in `extension/`, throwaway diagnostics in `probe/`, tests in `test/`.
+- Classic scripts that attach to `globalThis.YTDB`, loaded in manifest order. Page attributes use the prefix `data-ytdb-`.
+- One branch per session, fast-forwarded into `main` after the user confirms the acceptance criteria. No `Co-Authored-By` trailers.
+- `docs/PLAN.md` is the approved design: follow the session prompt instead of starting another planning workflow. Use `/tdd` for logic and `/systematic-debugging` for bugs.
+
+## Evidence and privacy
+
+- Claude cannot see the user's signed-in YouTube or Zen. Give exact steps, say exactly what to paste back, and wait. Never guess.
+- Never request, store or print cookies, tokens, account identifiers or signing credentials. Credentials live in `~/.config/yt-debloat/amo.env`; do not read that file. The user runs signing in their own terminal.
+- Unhook must be disabled during checks in Zen.
+
+## Commands
+
+Available from Session 1 on:
+
+- `npm test`: automated tests
+- `npm run lint`: `web-ext lint`
+- `npm run package`: builds the package
+- Load in Zen: `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on**, `\\wsl.localhost\Ubuntu\home\rodo\repos\yt-debloat\extension\manifest.json` (unverified until Session 1)
