@@ -18,9 +18,11 @@ Out of scope: any feature not in `docs/NUISANCES.md`, the official YouTube Data 
 | YouTube language | English | The view parser supports English only. Any other text reads as "unknown", so the video stays visible |
 | Shorts | Hide the Shorts section on the home page | Feature `hide-home-shorts`, later replaced by `hide-shorts` (section 5). The view filter ignores Shorts on every surface |
 | Accounts | One | Storage is still per account; switching is covered by automated tests only |
-| Git | Asked for a recommendation | One local branch per session, fast-forwarded into `main` after confirmation. No remote needed |
+| Git | Asked for a recommendation | One local branch per session, fast-forwarded into `main` after confirmation. `main` is published to a public GitHub repository, without pull requests |
 
-Why that git flow: `main` always holds a confirmed, working extension, an interrupted session cannot damage it, and it satisfies the existing guard against direct commits on `main`. Pull requests would add ceremony without a second reviewer. A private remote is worth adding only as a backup.
+Why that git flow: `main` always holds a confirmed, working extension, an interrupted session cannot damage it, and an unfinished session never reaches GitHub. Pull requests would add ceremony without a second reviewer.
+
+**Remote.** The first plan needed none. Since 2026-12-29, `origin` is a public GitHub repository, `rodolinares/yt-debloat`. Only `main` is pushed, with `/publish`: it scans for secrets, reviews the changes and asks me before pushing, and the pre-push hook runs the tests. `.claude/methodology.json` allows direct commits on `main` for this. Everything committed can become public, so the privacy rules in `CLAUDE.md` apply to documents and fixtures too.
 
 ## 2. Assumptions tested
 

@@ -78,6 +78,12 @@ test('saving dryRun keeps the features, and saving a feature keeps dryRun', asyn
   assert.equal((await settings.load()).dryRun, true);
 });
 
+test('the first save of a feature stores dry-run as on', async () => {
+  const storage = fakeStorage();
+  await createSettings({ registry, storage }).setEnabled('on-by-default', false);
+  assert.deepEqual(storage.data.settings, { version: 1, features: { 'on-by-default': false }, dryRun: true });
+});
+
 test('dryRun accepts only true or false', async () => {
   const storage = fakeStorage();
   await assert.rejects(createSettings({ registry, storage }).setDryRun('no'), /boolean/);

@@ -106,6 +106,20 @@ test('without a duration a card is unknown, because an upcoming video may look l
   }
 });
 
+test('a premiere or upcoming badge next to a duration makes the card unknown', () => {
+  // Invented: the markup of a real premiere is not verified.
+  for (const surface of ['home', 'search', 'watch']) {
+    const readWithBadge = (text) => open(surface, { change: ({ cards }) => {
+      const badge = cards[0].querySelector('a .ytBadgeShapeText, .ytdThumbnailOverlayTimeStatusRendererText');
+      const extra = badge.cloneNode(true);
+      setText(extra, text);
+      badge.after(extra);
+    } }).read(0).kind;
+    assert.equal(readWithBadge('4K'), 'video', `${surface}, the duration is still read`);
+    for (const text of ['PREMIERE', 'UPCOMING']) assert.equal(readWithBadge(text), 'unknown', `${surface} ${text}`);
+  }
+});
+
 test('with a duration but waiting, watching or scheduled in the metadata line, a card is unknown', () => {
   for (const text of ['5 waiting', '1.2K watching', 'Premieres 12/30/26, 3:00 PM', 'Scheduled for 12/30/26, 3:00 PM']) {
     const lockup = open('home', { change: ({ cards }) => {
