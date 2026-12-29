@@ -39,6 +39,7 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 ## Commands
 
 - `npm test`: automated tests
+- `node --test test/<name>.test.js`: one test file
 - `npm run lint`: `web-ext lint`
 - `npm run package`: builds the unsigned package in `dist/`
 - `./scripts/sign.sh`: signs through addons.mozilla.org (unlisted) into `web-ext-artifacts/`. Only the user runs it. Increase the version first: `npm version <x.y.z> --no-git-tag-version`, and the same one in `extension/manifest.json`

@@ -1,0 +1,11 @@
+{
+  "baseBranch": "main",
+  "allowDirectCommits": ["main"],
+  "commands": {
+    "lint": "npm run lint",
+    "test": "npm test",
+    "testOne": "node --test <file>",
+    "coverage": "node --test --experimental-test-coverage test/*.test.js",
+    "build": "npm run package"
+  }
+}
