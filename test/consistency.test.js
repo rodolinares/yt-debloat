@@ -83,10 +83,10 @@ test('the options page names no feature', () => {
   }
 });
 
-test('hide-home-shorts does not depend on the URL, which changes while the home page is still visible', () => {
+test('hide-shorts does not depend on the URL, which changes while the home page is still visible', () => {
   // Regression: after submitting a search from home, the Shorts section appeared until the results loaded.
   const css = read('src/features/features.css').replace(/\/\*[\s\S]*?\*\//g, '');
-  const [selector] = css.match(/html\[data-ytdb-hide-home-shorts\][^{]*/);
+  const [selector] = css.match(/html\[data-ytdb-hide-shorts\][^{]*/);
   assert.ok(!selector.includes('data-ytdb-page'), selector);
   assert.ok(selector.includes('ytd-browse[page-subtype="home"]'), selector);
 });
@@ -97,7 +97,7 @@ test('only card-reader.js knows the markup of video cards', () => {
   const allowed = { 'core/subs-scroll.js': /'(ytd-channel-renderer|ytd-continuation-item-renderer)'/g };
   const files = fs.readdirSync(path.join(root, 'src'), { recursive: true }).filter((file) => /\.(js|css|html)$/.test(file));
   const withMarkup = files.filter((file) => card.test(read(path.join('src', file)).replace(allowed[file] ?? '', ''))).sort();
-  // features.css may target sections of a page.
+  // features.css may target sections of a page, and Shorts and Mix cards.
   assert.deepEqual(withMarkup, ['core/card-reader.js', 'features/features.css']);
 });
 

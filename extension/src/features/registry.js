@@ -6,10 +6,10 @@
 
   YTDB.registry = YTDB.createRegistry([
     {
-      id: 'hide-home-shorts',
+      id: 'hide-shorts',
       type: 'css',
-      name: 'Hide Shorts on the home page',
-      description: 'Removes the Shorts section from the home page.',
+      name: 'Hide Shorts',
+      description: 'Removes Shorts from the home page and the video page, and the Shorts button from the left menu.',
       defaultEnabled: true,
     },
     {

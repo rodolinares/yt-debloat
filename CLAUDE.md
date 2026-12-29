@@ -40,6 +40,6 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 - `npm run lint`: `web-ext lint`
 - `npm run package`: builds the unsigned package in `dist/`
 - `./scripts/sign.sh`: signs through addons.mozilla.org (unlisted) into `web-ext-artifacts/`. Only the user runs it. Increase the version first: `npm version <x.y.z> --no-git-tag-version`, and the same one in `extension/manifest.json`
-- Load in Zen: `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on**, `\\wsl.localhost\Ubuntu\home\rodo\repos\yt-debloat\extension\manifest.json`. After a change: **Reload** on its card, then F5 on YouTube
+- Load in Zen: `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on**, `\\wsl.localhost\Ubuntu\home\rodo\repos\yt-debloat\extension\manifest.json`. After a change: **Reload** on its card, then F5 on YouTube. Not until Session 6 is complete: removing a temporary copy probably deletes the decision report, so install signed versions over the current one
 - Console with the extension's storage: the options page opened in a tab, `moz-extension://<Internal UUID>/src/options/options.html`. **Inspect** has no `browser`
 - Running version, in the console of a YouTube tab: `document.documentElement.getAttribute('data-ytdb-loaded')`

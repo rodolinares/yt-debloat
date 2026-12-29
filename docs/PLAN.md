@@ -16,7 +16,7 @@ Out of scope: any feature not in `docs/NUISANCES.md`, the official YouTube Data 
 |---|---|---|
 | Where does Zen run? | Windows only (1.28b, Gecko 162) | Section 4 covers loading from WSL |
 | YouTube language | English | The view parser supports English only. Any other text reads as "unknown", so the video stays visible |
-| Shorts | Hide the Shorts section on the home page | Feature `hide-home-shorts`. The view filter ignores Shorts on every surface |
+| Shorts | Hide the Shorts section on the home page | Feature `hide-home-shorts`, later replaced by `hide-shorts` (section 5). The view filter ignores Shorts on every surface |
 | Accounts | One | Storage is still per account; switching is covered by automated tests only |
 | Git | Asked for a recommendation | One local branch per session, fast-forwarded into `main` after confirmation. No remote needed |
 
@@ -62,6 +62,12 @@ Measured in Session 0 and still valid: YouTube shortens counts by rounding down 
 | Livestream | `.ytBadgeShapeThumbnailLive`, "31 watching" | `ytd-thumbnail[is-live-video]`, `.ytBadgeShapeLive`, "9.5K watching" | `.ytBadgeShapeThumbnailLive`, "211 watching" (seen signed out) |
 
 Home Shorts section: `ytd-browse[page-subtype="home"] ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts])`. Home can have more than one, and also other `ytd-rich-section-renderer` elements that are not Shorts.
+
+Shorts in other places, seen in the `hide-shorts` session:
+- **Left menu:** `ytd-guide-entry-renderer` with `a[title="Shorts"]` and no `href` when full, and `ytd-mini-guide-entry-renderer` with a link to `/shorts/` when collapsed. The title depends on the language.
+- **History:** `ytd-reel-shelf-renderer` shelves, and also single `yt-lockup-view-model` cards with a `/shorts/` link.
+- **Channel home page:** `ytd-reel-shelf-renderer`. **Shorts tab:** `ytd-rich-grid-renderer[is-shorts-grid]`. **Channel search and hashtag lists**, seen signed out: ordinary `ytd-video-renderer` and `ytd-rich-grid-media` with `/shorts/` links.
+- **Subscriptions and playlists** were not looked at.
 
 Facts that affect the reader:
 - **View counts are often bare numbers**: `104`, `22M`, `0`. Others still say "views". In lockup cards the `aria-label` is "724 views" or "11 million views".
@@ -125,10 +131,10 @@ Facts that affect the reader:
 Every feature is an entry in `extension/src/features/registry.js`:
 
 ```js
-{ id: 'hide-home-shorts',      // kebab-case, unique, never renamed after release
+{ id: 'hide-shorts',           // kebab-case, unique, never renamed after release
   type: 'css',                 // 'css' | 'card-filter' | 'behavior'
-  name: 'Hide Shorts on the home page',
-  description: 'Removes the Shorts section from the home page.',
+  name: 'Hide Shorts',
+  description: 'Removes Shorts from the home page and the video page, and the Shorts button from the left menu.',
   defaultEnabled: true }
 ```
 
@@ -241,7 +247,7 @@ Zen is on Windows and the code is in WSL.
 
 WSL must be running. After a change, click **Reload** on the extension's card and reload the YouTube tab. Session 1 verified this, so there is no mirror on `C:`. To see which version is running, use `document.documentElement.getAttribute('data-ytdb-loaded')` in the console of a YouTube tab.
 
-The temporary and the permanent copy share one add-on ID. In Session 2 the temporary copy took over from the permanent one while loaded. Confirm the running version this way, and remove the temporary copy before a permanent install. Raise the version with `npm version <x.y.z> --no-git-tag-version`, which updates `package.json` and `package-lock.json`, and set the same one in `extension/manifest.json`.
+The temporary and the permanent copy share one add-on ID. In Session 2 the temporary copy took over from the permanent one while loaded. Confirm the running version this way, and remove the temporary copy before a permanent install. Removing it probably deletes the stored data, including the decision report (Session 5). While that report matters, install the signed version directly over the current one, without a temporary copy. Raise the version with `npm version <x.y.z> --no-git-tag-version`, which updates `package.json` and `package-lock.json`, and set the same one in `extension/manifest.json`.
 
 **Site access.** In Session 4, Zen had yt-debloat's access to youtube.com switched off, for an unknown reason. The extension then ran on a page only after a click on its icon, and `data-ytdb-loaded` was `null`. The switch is in `about:addons`, yt-debloat, **Permissions**. Reloading the temporary copy did not change it. The options page says when the access is missing.
 
@@ -410,10 +416,10 @@ I replaced the original 2 days of use with this sample after Session 5, because 
 
 One feature per session, from `docs/NUISANCES.md`. CSS-only features can be added after Session 2. Card filters and behaviors, after Session 6.
 
-**Approved for the Shorts session:** a new CSS-only feature, `hide-shorts`, replaces `hide-home-shorts`, so that there is a single Shorts toggle. Its scope is the Shorts entry in `docs/NUISANCES.md`.
-- Remove the registry entry and the rule of `hide-home-shorts` in the same change. This does not break the rule that IDs are never renamed: the old ID is retired and must not be used again.
-- The new feature is on by default and does not inherit the old toggle's stored value, which is ignored as an unknown ID.
-- Keep what `hide-home-shorts` proved: the regression test in `test/consistency.test.js` for leaving home with a search must cover the new rule, and home sections that are not Shorts stay visible.
+**Done: `hide-shorts`** (version 0.6.0) replaced `hide-home-shorts`, so that there is a single Shorts toggle.
+- It covers home, the video page and the Shorts button of the left menu. I narrowed it to those during the session. Shorts stay visible everywhere else.
+- The ID `hide-home-shorts` is retired and must not be used again. Its stored value is ignored as an unknown ID.
+- `test/hide-shorts.test.js` applies the real stylesheet to the fixtures and to invented markup. It is a model for testing another CSS-only feature, such as Mixes.
 
 ## 6. Risks
 
@@ -436,7 +442,7 @@ One feature per session, from `docs/NUISANCES.md`. CSS-only features can be adde
 | Test the four assumptions first | 1 |
 | Loading from WSL; signing and fallback; credentials outside the repository | 1; reused in 5 and 6 |
 | Settings, page detection, registry, generated options, toggles | 2 |
-| CSS-only features without flash; `hide-home-shorts` | 2 |
+| CSS-only features without flash; `hide-home-shorts` | 2; replaced by `hide-shorts` in a feature session |
 | Behaviors on navigation | 2 |
 | Single card markup module; re-evaluation of reused cards | 3 |
 | Dry-run labels with parsed data / with decisions | 3 / 5 |
@@ -891,13 +897,13 @@ SCOPE
 5. Implement it, with automated tests for any logic. For a card filter, have me check its labels in dry-run on every affected page before it hides anything.
 6. If the feature needs a change in the core, explain why and get my approval first. Only card-reader.js may know video card markup, except that rules in features.css may target Shorts cards and Mix cards (section 3.3 of docs/PLAN.md). A new field needed by a card filter is added in card-reader.js.
 7. Mark the entry in docs/NUISANCES.md as done, or add it if it was missing.
-8. Increase the version and guide me through a new permanent install with the method in section 4 of docs/PLAN.md: ./scripts/sign.sh, which I run in my own terminal, and the .xpi installed from about:addons. You never read the credentials file.
+8. Increase the version and guide me through a new permanent install with the method in section 4 of docs/PLAN.md: ./scripts/sign.sh, which I run in my own terminal, and the .xpi installed from about:addons, over the current version. Until Session 6 is complete, do not have me load or remove a temporary copy in Zen: it probably deletes the dry-run decision report. You never read the credentials file.
 
 EXCLUSIONS
 No other features, extra settings, new permissions or unrelated refactoring. If you notice another nuisance or improvement, mention it at the end without implementing it.
 
 FILES EXPECTED
-extension/src/features/registry.js, and either extension/src/features/features.css or a new file in extension/src/features/, extension/manifest.json, package.json, package-lock.json (through npm only), a test when there is logic, docs/PROGRESS.md, docs/NUISANCES.md, and docs/PLAN.md only if something learned affects it.
+extension/src/features/registry.js, and either extension/src/features/features.css or a new file in extension/src/features/, extension/manifest.json, package.json, package-lock.json (through npm only), a test when there is logic or a CSS rule (test/hide-shorts.test.js is a model), docs/PROGRESS.md, docs/NUISANCES.md, and docs/PLAN.md only if something learned affects it.
 
 ACCEPTANCE CRITERIA
 You run:

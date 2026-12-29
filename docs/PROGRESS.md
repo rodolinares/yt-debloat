@@ -15,6 +15,7 @@ A session is **complete** only when all its acceptance criteria are met and conf
 | 4. Subscriptions | Complete |
 | 5. View filter in dry-run | Complete |
 | 6. Enable hiding | Not started |
+| Feature: hide-shorts | Complete |
 
 ## Entry template
 
@@ -303,3 +304,49 @@ No code changed. The user approved each change.
 - **Session 6 no longer needs 2 days of dry-run use.** This corrects "For the next session" in the Session 5 entry. It needs a sample instead: at least 30 distinct would-hide videos, some from each of home, search and the watch sidebar, collected with several searches on topics the user really watches. The reason is in section 5 of the plan.
 - Rules in `features.css` may target Shorts and Mix cards (section 3.3 of the plan).
 - `hide-shorts` will replace `hide-home-shorts` (section 5 of the plan, repeatable feature session).
+
+## Feature session: hide-shorts (2026-12-29) - complete
+
+**Completed:** `hide-shorts`, a CSS-only feature that replaces `hide-home-shorts`. It hides Shorts on home and on the video page, and the Shorts button in the full and the collapsed left menu. Version 0.6.0, signed and permanently installed.
+
+**Files changed:** `extension/manifest.json`, `extension/src/features/{registry.js,features.css}`, `test/{hide-shorts,consistency,manifest}.test.js`, `package.json`, `package-lock.json`, `docs/*`, `CLAUDE.md`.
+
+**Decisions and reasons:**
+- The user narrowed the scope during the session to home and the "sidebar". That can mean the list beside a video or the left menu. Both were in the request, so both are covered. Shorts stay visible in search, history, subscriptions, playlists, channels and hashtags.
+- CSS-only, because the markup identifies every Short without reading data. One rule with eight selectors.
+- A lockup card is matched by its thumbnail link, so a link to a Short elsewhere in a card cannot hide a video.
+- No temporary copy was loaded in Zen, to protect the decision report.
+
+**Verified findings (YouTube, Zen):**
+- Section 2.1 of the plan has the markup of Shorts in the left menu, the history and the channel pages.
+- The user's video pages had no Shorts beside the video in two looks.
+- YouTube blocks inserting HTML as text (Trusted Types), so test scripts must build elements one by one.
+
+**Deviations from the plan:**
+- Narrower scope than the entry approved after Session 5, at the user's request.
+- `test/hide-shorts.test.js` is a new file. The tests were written before the rule, all together and not one case at a time.
+- The extension also ran signed out in headless Firefox 151, from scripts outside the repository.
+
+**Test results:** `npm test`: 210 pass, 0 fail. `npm run lint`: 0 errors, 0 warnings.
+
+**Acceptance criteria:**
+- C1. Met. See the test results.
+- C2. Met. The diff has only this feature, its version and the documents.
+- R1. The agreed criteria:
+  - A1, no Shorts on home, on the video page or in the left menu. Met. Zen: at most 12 Shorts elements in home and 2 in the menu, 0 visible at any moment. On the video page it is proven only with invented Shorts, in headless Firefox and automated tests.
+  - A2, Shorts elsewhere. Met. Zen: 15 of 15 visible in search, 10 of 10 in history, 45 of 45 on channel pages. A Short opened at `/shorts` played signed out. In Zen its player was visible, and the user approved the merge on the condition that it played normally.
+  - A3, the rest stays visible. Met. Zen: regular videos visible on every page.
+  - A4, navigation without a reload. Met. Zen: one uninterrupted visit through all the pages. Signed out, leaving home with a search: visible in 0 of 72 frames.
+  - A5, the toggle in an open tab. Met. The user confirmed it in Zen.
+  - A6, no flash in 5 reloads. Met. The user confirmed it in Zen.
+- R2. Met. Dry-run labels still appear in Zen.
+- R3. Met. The signed 0.6.0 is installed and reports its version.
+
+The user approved the commit and the merge on 2026-12-29.
+
+**Known problems:**
+- The button of the full menu is found by its English title.
+- After the update, Shorts could flash once on the first page load, because the mirror did not have the new ID.
+- The user finds the dry-run labels ugly. They can be turned off, but the report collects only while dry-run is on.
+
+**For the next session:** Session 6 still needs its dry-run sample. The user was asked whether the decision report survived the update to 0.6.0 and did not say, so check it first. The Mixes entry in `docs/NUISANCES.md` is still new.

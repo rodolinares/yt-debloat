@@ -95,16 +95,16 @@ const READY = { 'data-ytdb-loaded': '9.8.7', 'data-ytdb-page': 'home' };
 
 test('the content scripts set every attribute at once, before reading storage', () => {
   const { attributes } = runContentScripts({});
-  assert.deepEqual(attributes(), { ...READY, 'data-ytdb-hide-home-shorts': '' });
+  assert.deepEqual(attributes(), { ...READY, 'data-ytdb-hide-shorts': '' });
 });
 
 test('stored settings and later changes reach the page', async () => {
-  const off = { version: 1, features: { 'hide-home-shorts': false } };
+  const off = { version: 1, features: { 'hide-shorts': false } };
   const { attributes, change } = runContentScripts({ settings: off });
   await settled();
   assert.deepEqual(attributes(), READY);
-  change({ version: 1, features: { 'hide-home-shorts': true } });
-  assert.deepEqual(attributes(), { ...READY, 'data-ytdb-hide-home-shorts': '' });
+  change({ version: 1, features: { 'hide-shorts': true } });
+  assert.deepEqual(attributes(), { ...READY, 'data-ytdb-hide-shorts': '' });
 });
 
 test('labels every card, updates the labels, and removes them when dry-run is turned off', async () => {

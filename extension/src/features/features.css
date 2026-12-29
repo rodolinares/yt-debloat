@@ -2,8 +2,14 @@
    To limit a rule to a page, prefer YouTube's own page container. data-ytdb-page follows the URL, which
    changes up to a second before YouTube replaces the page, so what the rule hides would appear on leaving. */
 
-html[data-ytdb-hide-home-shorts]
-  ytd-browse[page-subtype="home"]
-  ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]) {
+/* Home, the video page and the left menu only. The full menu's button has no address in the markup. */
+html[data-ytdb-hide-shorts] ytd-browse[page-subtype="home"] ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]),
+html[data-ytdb-hide-shorts] ytd-browse[page-subtype="home"] ytd-rich-item-renderer:has(ytm-shorts-lockup-view-model-v2),
+html[data-ytdb-hide-shorts] ytd-browse[page-subtype="home"] ytd-rich-item-renderer:has(a.ytLockupViewModelContentImage[href^="/shorts/"]),
+html[data-ytdb-hide-shorts] ytd-watch-flexy ytd-reel-shelf-renderer:has(ytm-shorts-lockup-view-model-v2),
+html[data-ytdb-hide-shorts] ytd-watch-flexy ytm-shorts-lockup-view-model-v2,
+html[data-ytdb-hide-shorts] ytd-watch-flexy yt-lockup-view-model:has(a.ytLockupViewModelContentImage[href^="/shorts/"]),
+html[data-ytdb-hide-shorts] ytd-guide-entry-renderer:has(a[title="Shorts"]:not([href]), a[href^="/shorts/"]),
+html[data-ytdb-hide-shorts] ytd-mini-guide-entry-renderer:has(a[href^="/shorts/"]) {
   display: none !important;
 }
