@@ -3,6 +3,7 @@
 (() => {
   const YTDB = (globalThis.YTDB ??= {});
   const LABEL = 'data-ytdb-label';
+  const HIDDEN = 'data-ytdb-hidden'; // core.css hides the card that has it.
   const ACTIONS = ['hide', 'keep'];
 
   function viewsText({ viewCount, viewText }) {
@@ -25,7 +26,8 @@
     return [...lines, ...decisions.map(decisionText)].join('\n');
   };
 
-  // Runs the enabled card filters on each card. It hides nothing: dry-run labels are its only effect.
+  // Runs the enabled card filters on each card. In dry-run it only writes labels. Otherwise, it hides the card
+  // if any filter says so.
   YTDB.createCardPipeline = ({ registry, implementations, onError }) => {
     let settings = { features: {}, dryRun: false }; // Until the stored ones are known.
 
@@ -44,12 +46,20 @@
       const decisions = registry.byType('card-filter')
         .filter(({ id }) => settings.features[id] === true)
         .map(({ id }) => evaluate(id, card, context));
+      const hide = !settings.dryRun && decisions.some(({ action }) => action === 'hide');
       if (settings.dryRun) element.setAttribute(LABEL, YTDB.cardLabel(card, decisions));
-      else clear(element);
+      else element.removeAttribute(LABEL);
+      if (hide) element.setAttribute(HIDDEN, '');
+      else element.removeAttribute(HIDDEN);
       return decisions;
     }
 
-    const clear = (element) => element.removeAttribute(LABEL);
+    // Shows the card as YouTube made it.
+    function clear(element) {
+      element.removeAttribute(LABEL);
+      element.removeAttribute(HIDDEN);
+    }
+
     const configure = (newSettings) => { settings = newSettings; };
 
     return { apply, clear, configure };

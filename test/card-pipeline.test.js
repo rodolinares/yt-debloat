@@ -61,21 +61,66 @@ test('a filter that fails or answers nonsense keeps the card, and the others sti
   assert.deepEqual(errors.map(([id]) => id), ['a', 'b']);
 });
 
-test('a hide decision changes nothing on the card but the label', () => {
-  const { configure, element, pipeline } = setup({ a: { evaluate: () => ({ action: 'hide', reason: 'few' }) } });
+const decide = (action) => ({ evaluate: () => ({ action, reason: 'x' }) });
+const HIDDEN = { 'data-ytdb-hidden': '' };
+
+test('in dry-run, a hide decision changes nothing on the card but the label', () => {
+  const { element, pipeline } = setup({ a: decide('hide') });
   const decisions = pipeline.apply(element, CARD);
   assert.deepEqual(element.attributes, { 'data-ytdb-label': cardLabel(CARD, decisions) });
-  assert.match(element.attributes['data-ytdb-label'], /\na: WOULD HIDE · few$/);
+  assert.match(element.attributes['data-ytdb-label'], /\na: WOULD HIDE · x$/);
+});
+
+test('without dry-run, a hide decision hides the card and writes no label', () => {
+  const { configure, element, pipeline } = setup({ a: decide('hide') });
+  configure(false);
+  pipeline.apply(element, CARD);
+  assert.deepEqual(element.attributes, HIDDEN);
+});
+
+test('without dry-run, a card is hidden if any filter says so, and only then', () => {
+  for (const [first, second, expected] of [['keep', 'keep', {}], ['keep', 'hide', HIDDEN], ['hide', 'keep', HIDDEN]]) {
+    const { configure, element, pipeline } = setup({ a: decide(first), b: decide(second) });
+    configure(false);
+    pipeline.apply(element, CARD);
+    assert.deepEqual(element.attributes, expected, `${first}, ${second}`);
+  }
+});
+
+test('a filter that fails hides nothing', () => {
+  const { configure, element, pipeline } = setup({ a: { evaluate: () => { throw new Error('broken'); } } });
   configure(false);
   pipeline.apply(element, CARD);
   assert.deepEqual(element.attributes, {});
 });
 
-test('clearing a card removes its label', () => {
-  const { element, pipeline } = setup();
+test('a hidden card comes back when dry-run is turned on, the feature is turned off, or the decision changes', () => {
+  let action = 'hide';
+  const { configure, element, pipeline } = setup({ a: { evaluate: () => ({ action, reason: 'x' }) } });
+  const hide = () => { action = 'hide'; configure(false); pipeline.apply(element, CARD); assert.deepEqual(element.attributes, HIDDEN); };
+  hide();
+  configure(true);
   pipeline.apply(element, CARD);
-  pipeline.clear(element);
+  assert.deepEqual(Object.keys(element.attributes), ['data-ytdb-label']);
+  hide();
+  configure(false, { a: false });
+  pipeline.apply(element, CARD);
   assert.deepEqual(element.attributes, {});
+  hide();
+  action = 'keep';
+  pipeline.apply(element, CARD);
+  assert.deepEqual(element.attributes, {});
+});
+
+test('clearing a card removes its label and shows it', () => {
+  const { configure, element, pipeline } = setup({ a: decide('hide') });
+  for (const dryRun of [true, false]) {
+    configure(dryRun);
+    pipeline.apply(element, CARD);
+    assert.equal(Object.keys(element.attributes).length, 1);
+    pipeline.clear(element);
+    assert.deepEqual(element.attributes, {});
+  }
 });
 
 test('nothing is written before the settings are known', () => {

@@ -72,6 +72,15 @@ test('ignores cards that are not low-view, not on a filtered surface, or not eva
   assert.deepEqual((await log.read()).map(({ viewCount }) => viewCount), [999]);
 });
 
+test('a card outside the filtered surfaces is ignored also before its duration is drawn', async () => {
+  // Regression: it was logged as not-regular-video, and the later surface-excluded never replaced that.
+  const { log, record } = setup();
+  record({ surface: 'other', kind: 'unknown' }, keep('not-regular-video'));
+  record({ surface: 'other' }, keep('surface-excluded'));
+  await log.flush();
+  assert.deepEqual(await log.read(), []);
+});
+
 test('several decisions are written together, once', async () => {
   const { log, record, scheduled, storage } = setup();
   record({ videoId: 'a' }, HIDE);

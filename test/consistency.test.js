@@ -101,8 +101,14 @@ test('only card-reader.js knows the markup of video cards', () => {
   assert.deepEqual(withMarkup, ['core/card-reader.js', 'features/features.css']);
 });
 
-test('nothing can hide a card: core.css hides nothing, and scripts change no styles', () => {
-  const css = read('src/core/core.css');
+test('a card can be hidden only by the pipeline, through one rule in core.css', () => {
+  const rule = /^\[data-ytdb-hidden\] \{\n  display: none !important;\n\}$/gm;
+  const core = read('src/core/core.css');
+  assert.equal(core.match(rule)?.length, 1);
+  const users = content.js.filter((file) => read(file).includes('data-ytdb-hidden'));
+  assert.deepEqual(users, ['src/core/card-pipeline.js']);
+  // Nothing else in core.css hides, and scripts change no styles.
+  const css = core.replace(rule, '');
   assert.doesNotMatch(css, /display:\s*none|visibility|opacity|content-visibility|clip|(height|scale):?\s*0/);
   const scripts = content.js.map((file) => read(file)).join('\n');
   assert.doesNotMatch(scripts, /\.style\b|\.hidden\b|classList|className|\.remove\(\)|replaceWith|removeChild|innerHTML|setAttribute\('(style|hidden|class)/);

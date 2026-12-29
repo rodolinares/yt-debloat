@@ -1,4 +1,11 @@
-/* Dry-run labels. The attribute is written by card-pipeline.js, so no selector here may name YouTube's cards. */
+/* The attributes of cards are written by card-pipeline.js, so no selector here may name YouTube's cards. */
+
+/* The only rule that hides cards, and only while dry-run is off. */
+[data-ytdb-hidden] {
+  display: none !important;
+}
+
+/* Dry-run labels. */
 
 [data-ytdb-label]::after {
   content: attr(data-ytdb-label);

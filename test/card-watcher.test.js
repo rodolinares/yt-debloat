@@ -170,5 +170,25 @@ test('a card that cannot be read is reported and does not stop the others', () =
     return read(card);
   } } });
   assert.deepEqual(errors, ['broken']);
-  assert.equal(events.length, cards.length - 1);
+  assert.deepEqual(events.filter(([type]) => type === 'read').map(([, element]) => element), cards.slice(1));
+});
+
+test('a card that can no longer be read is cleared, also in a refresh, and is read again when it can', async () => {
+  // Otherwise a hidden card would stay hidden with content that nobody evaluated.
+  let broken = false;
+  const own = createCardReader({ getOwnData: () => null });
+  const read = (element) => { if (broken) throw new Error('unreadable'); return own.read(element); };
+  const { cards, errors, take, watcher } = start('home', { reader: { read } });
+  const [card] = cards;
+  take();
+  broken = true;
+  showVideo(card, 'vid00000050', '12', '12 views');
+  await reported();
+  assert.deepEqual([take(), errors.splice(0)], [[['clear', card]], ['unreadable']]);
+  watcher.refresh();
+  assert.deepEqual(take(), cards.map((element) => ['clear', element]));
+  broken = false;
+  card.querySelector('a[href^="/watch"]').setAttribute('aria-label', 'x');
+  await reported();
+  assert.deepEqual(take(), [['read', card, 'vid00000050']]);
 });

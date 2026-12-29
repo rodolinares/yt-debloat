@@ -14,7 +14,7 @@ A session is **complete** only when all its acceptance criteria are met and conf
 | 3. Card reading | Complete |
 | 4. Subscriptions | Complete |
 | 5. View filter in dry-run | Complete |
-| 6. Enable hiding | Not started |
+| 6. Enable hiding | Complete |
 | Feature: hide-shorts | Complete |
 
 ## Entry template
@@ -350,3 +350,54 @@ The user approved the commit and the merge on 2026-12-29.
 - The user finds the dry-run labels ugly. They can be turned off, but the report collects only while dry-run is on.
 
 **For the next session:** Session 6 still needs its dry-run sample. The user was asked whether the decision report survived the update to 0.6.0 and did not say, so check it first. The Mixes entry in `docs/NUISANCES.md` is still new.
+
+## Session 6: Enable hiding (2026-12-29) - complete
+
+**Completed:** review of the dry-run report, the hide action with immediate reversal, two fixes, and version 1.0.0, signed and permanently installed. Dry-run is still on by default. The user turned it off.
+
+**Files changed:** `extension/manifest.json`, `extension/src/core/{card-pipeline,card-watcher,decision-log}.js`, `extension/src/core/core.css`, `extension/src/features/registry.js`, `extension/src/options/options.js`, `test/{card-pipeline,card-watcher,consistency,decision-log,manifest}.test.js`, `package.json`, `package-lock.json`, `docs/*`, `CLAUDE.md`.
+
+**Decisions and reasons:**
+- The user accepted a sample of 20 distinct would-hide videos instead of 30: 3 on home, 13 in search and 4 in the sidebar. All 20 were checked.
+- A card is hidden if any filter says so, with `data-ytdb-hidden` on the outer card and one rule in `core.css`.
+- How a video is recognized did not change, although results can jump. The user accepted it. Section 3.5 of the plan has the measurements and the reason.
+- No oEmbed lookup: the report had no `channel-unresolved`.
+
+**Verified findings (YouTube, Zen):**
+- The public pages of the 20 videos, signed out, gave the same channel, a single one, and consistent counts. Two had passed 1,000 views since they were logged.
+- One low-view collaboration appeared on home and was kept as `several-channels`. It is the first one seen in Zen.
+- A finished livestream shows a duration and a count, so it is treated as an ordinary video and can be hidden.
+- Hidden cards do not come back by themselves or flicker, and YouTube keeps loading results.
+- On home, the grid stays aligned with 2 hidden videos: 3 columns, 3 positions.
+
+**Errors found and fixed, each with a regression test:**
+- The report had cards from outside the three surfaces, as `not-regular-video`, because they were logged before their duration was drawn. No hide decision was affected.
+- If a changed card could not be read, its earlier result stayed, so a hidden card could have stayed hidden with new content. Found by reviewing the code, not seen on the site.
+
+**Deviations from the plan:**
+- `card-watcher.js`, `decision-log.js` and their tests changed, for the errors above.
+- `test/manifest.test.js` depended on the exact list of features, so any new feature broke it. Found by following the repeatable prompt in a scratch copy, and fixed.
+- The user ran `scripts/sign.sh` from this conversation with `!`. Its output had no credentials.
+- Tests were written before the code in one group, not one case at a time.
+- The extension also ran signed out in headless Firefox 151, from scripts outside the repository, with an invented account and list.
+
+**Test results:** `npm test`: 219 pass, 0 fail. `npm run lint`: 0 errors, 0 warnings.
+
+**Acceptance criteria:**
+- C1. Met with the smaller sample, which the user explicitly accepted. All 20 videos were checked, with no wrong hide. The user did not recognize any of the 20 channels.
+- C2. Met. `test/decision-log.test.js` and `test/card-watcher.test.js`. Neither fix changed a hide decision, so no case had to be checked again in dry-run.
+- C3. Met. `test/card-pipeline.test.js`, `test/card-watcher.test.js` and `test/manifest.test.js`.
+- R1. Met. Zen, in a search: 9 videos marked, 9 gone after turning dry-run off.
+- R2. Met. Zen, without a reload: 9 of 9 back with the filter off, and 9 of 9 back with dry-run on.
+- R3. Met. The user confirmed that home, search and the sidebar kept loading without empty gaps. Zen: among 11 hidden videos, 2 on home and 9 in search, no livestream, premiere, collaboration, count of 1K or more, or subscribed channel, compared with the 128 channel links of the left menu. The sidebar had none to hide in Zen; signed out, 30 hidden in two sidebars had none wrong.
+- R4. Met. After a Zen restart: version 1.0.0, 2 videos hidden, no labels.
+
+The user confirmed the criteria and approved the commit and the merge on 2026-12-29.
+
+**Known problems:**
+- Results can jump in searches where almost everything has few views.
+- Premieres and upcoming videos are still unverified. They stay visible while they show no duration.
+- A channel subscribed to between refreshes can have its low-view videos hidden for up to a day. **Refresh now** in the options page fixes it.
+- While dry-run is on, the labels squeeze the cards on home. It is in `docs/NUISANCES.md`.
+
+**For the next session:** the numbered sessions are finished. Use the repeatable feature prompt in section 8 of the plan. A new card filter hides cards as soon as it is installed if dry-run is off, so turn dry-run on first.

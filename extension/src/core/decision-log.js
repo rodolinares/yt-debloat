@@ -51,8 +51,9 @@
     // `decisions` is what the pipeline returned for the card.
     function record(card, decisions) {
       const decision = decisions.find(({ id }) => id === FEATURE);
-      if (!decision || decision.reason === 'surface-excluded') return;
       const { videoId, viewText, viewCount, surface } = card;
+      // By surface and not by reason: until the duration is drawn, the reason is another one.
+      if (!decision || surface === 'other') return;
       if (videoId === null || viewCount === null || viewCount >= YTDB.LOW_VIEWS) return;
       const { action, reason } = decision;
       const key = `${PREFIX}${surface}:${videoId}`;

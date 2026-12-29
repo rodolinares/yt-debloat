@@ -113,8 +113,8 @@ Facts that affect the reader:
 | `extension/src/core/view-count.js` | Text to number, or `null` | 3 |
 | `extension/src/core/card-reader.js` | **The only module that knows video card markup** | 3 |
 | `extension/src/core/card-watcher.js` | Finds cards and re-evaluates changed ones | 3 |
-| `extension/src/core/card-pipeline.js` | Runs filters on cards and applies the result | 3 |
-| `extension/src/core/core.css` | Dry-run labels, later the hide rule | 3 |
+| `extension/src/core/card-pipeline.js` | Runs filters on cards, and labels or hides them | 3, then 5 and 6 |
+| `extension/src/core/core.css` | Dry-run labels, the only rule that hides cards, and the progress of the scroll fallback | 3, 4 and 6 |
 | `extension/src/core/subs-parse.js` | Parses page data and continuations | 4 |
 | `extension/src/core/subs-fetch.js` | Fetches the full list | 4 |
 | `extension/src/core/subs-scroll.js` | Scroll fallback on `/feed/channels` | 4 |
@@ -176,11 +176,13 @@ Only choices made by the user are stored, so changing a `defaultEnabled` affects
 
 The channel comes first from the card's own data (section 2.1) and then from the channel link. The data is used only if it also contains the card's own video ID, so a reused element cannot supply the previous card's channel. If the data cannot be read, the link is still used. If the data and the link disagree, the channel is unknown.
 
-The watcher uses a `MutationObserver` for added nodes, changed text and changed links. It keeps each card's last fingerprint (all card fields) in a `WeakMap`. When the fingerprint changes, the old result is cleared at once and the card is evaluated again. Asynchronous results apply only if the fingerprint still matches. No card is permanently marked as processed.
+The watcher uses a `MutationObserver` for added nodes, changed text and changed links. It keeps each card's last fingerprint (all card fields) in a `WeakMap`. When the fingerprint changes, the old result is cleared at once and the card is evaluated again. Asynchronous results apply only if the fingerprint still matches. No card is permanently marked as processed. If a card cannot be read, its earlier result is cleared, so it becomes visible.
 
 `YTDB.createCardWatcher({ reader, window, onCard, onClear, onError })` returns `{ start, refresh }`. It calls `onCard(element, card, isCurrent)`: check `isCurrent()` before applying an asynchronous result. `refresh()` evaluates every card again, and runs when the settings change.
 
-`YTDB.createCardPipeline({ registry, implementations, onError })` returns `{ configure(settings), apply(element, card, context), clear }`. `apply` runs the enabled filters with `context`, writes the label if dry-run is on, and returns one `{ id, action, reason }` per filter. The label ends with one line per filter: `<id>: WOULD HIDE · <reason>` or `<id>: keep · <reason>`.
+`YTDB.createCardPipeline({ registry, implementations, onError })` returns `{ configure(settings), apply(element, card, context), clear }`. `apply` runs the enabled filters with `context` and returns one `{ id, action, reason }` per filter. If dry-run is on, it writes the label and hides nothing. If it is off, it writes no label and sets `data-ytdb-hidden` on the outer card element when any filter says `hide`. One static rule in `core.css` hides the elements with that attribute, and a test forbids any other way of hiding cards. `clear` removes both attributes. The label ends with one line per filter: `<id>: WOULD HIDE · <reason>` or `<id>: keep · <reason>`.
+
+**When a card is hidden in search.** Only when YouTube draws its duration, so results can jump. Measured signed out in Session 6: with normal scrolling in two ordinary searches, 0 of 5 hidden videos were on screen. In a search where almost all results have few views, with very fast scrolling, 23 of 60 were, most for less than 0.6 s. Recognizing a video without its duration would avoid it, but could hide premieres.
 
 Dry-run labels are drawn with a CSS pseudo-element from a `data-ytdb-label` attribute, so no nodes are inserted into YouTube's cards.
 
@@ -231,9 +233,9 @@ A name can prove a subscription but cannot disprove one, because names are not u
 
 Row 5 exists because a collaboration may include a channel I subscribe to while the card identifies only another one.
 
-**No oEmbed lookup.** The plan had one for row 8. In Session 5 I chose to leave it out, because no card needed it. The report counts `channel-unresolved`, so Session 6 can reconsider it with evidence. It would need: at most 2 requests at a time, a timeout, backoff on 429, a cache by video ID, and a temporary memory of failures.
+**No oEmbed lookup.** The plan had one for row 8. In Session 5 I chose to leave it out, because no card needed it. The report counts `channel-unresolved`, so it can be reconsidered with evidence. Session 6 found none in its sample. It would need: at most 2 requests at a time, a timeout, backoff on 429, a cache by video ID, and a temporary memory of failures.
 
-**Decision log.** While dry-run is on, `YTDB.createDecisionLog` keeps the latest 500 decisions of `low-views` about cards with fewer than 1,000 views on the three surfaces. Each video and surface has its own key in `storage.local`, `decision:<surface>:<videoId>`, so tabs cannot erase each other's. `not-regular-video` and `subscriptions-unconfirmed` are provisional: a final decision replaces them, never the reverse. Seeing the same decision again keeps its first date. `YTDB.decisionReport(entries)` gives the text that the options page shows.
+**Decision log.** While dry-run is on, `YTDB.createDecisionLog` keeps the latest 500 decisions of `low-views` about cards with fewer than 1,000 views on the three surfaces. Each video and surface has its own key in `storage.local`, `decision:<surface>:<videoId>`, so tabs cannot erase each other's. `not-regular-video` and `subscriptions-unconfirmed` are provisional: a final decision replaces them, never the reverse. Seeing the same decision again keeps its first date. Cards outside the three surfaces are never logged, whatever the reason. `YTDB.decisionReport(entries)` gives the text that the options page shows.
 
 ## 4. Running it in Zen
 
@@ -247,7 +249,7 @@ Zen is on Windows and the code is in WSL.
 
 WSL must be running. After a change, click **Reload** on the extension's card and reload the YouTube tab. Session 1 verified this, so there is no mirror on `C:`. To see which version is running, use `document.documentElement.getAttribute('data-ytdb-loaded')` in the console of a YouTube tab.
 
-The temporary and the permanent copy share one add-on ID. In Session 2 the temporary copy took over from the permanent one while loaded. Confirm the running version this way, and remove the temporary copy before a permanent install. Removing it probably deletes the stored data, including the decision report (Session 5). While that report matters, install the signed version directly over the current one, without a temporary copy. Raise the version with `npm version <x.y.z> --no-git-tag-version`, which updates `package.json` and `package-lock.json`, and set the same one in `extension/manifest.json`.
+The temporary and the permanent copy share one add-on ID. In Session 2 the temporary copy took over from the permanent one while loaded. Confirm the running version this way, and remove the temporary copy before a permanent install. Removing it probably deletes the stored data (Session 5): the settings, so that dry-run is on again, the subscription list and the decision report. Prefer installing the signed version directly over the current one, without a temporary copy. Raise the version with `npm version <x.y.z> --no-git-tag-version`, which updates `package.json` and `package-lock.json`, and set the same one in `extension/manifest.json`.
 
 **Site access.** In Session 4, Zen had yt-debloat's access to youtube.com switched off, for an unknown reason. The extension then ran on a page only after a click on its icon, and `data-ytdb-loaded` was `null`. The switch is in `about:addons`, yt-debloat, **Permissions**. Reloading the temporary copy did not change it. The options page says when the access is missing.
 
@@ -414,7 +416,7 @@ I replaced the original 2 days of use with this sample after Session 5, because 
 
 ### Repeatable feature session (not counted)
 
-One feature per session, from `docs/NUISANCES.md`. CSS-only features can be added after Session 2. Card filters and behaviors, after Session 6.
+One feature per session, from `docs/NUISANCES.md`. Any type of feature can be added since Session 6. In a scratch copy, Session 6 followed the prompt with an invented CSS-only feature and an invented card filter, and all tests passed.
 
 **Done: `hide-shorts`** (version 0.6.0) replaced `hide-home-shorts`, so that there is a single Shorts toggle.
 - It covers home, the video page and the Shorts button of the left menu. I narrowed it to those during the session. Shorts stay visible everywhere else.
@@ -429,6 +431,7 @@ One feature per session, from `docs/NUISANCES.md`. CSS-only features can be adde
 | YouTube changes the authorization header (variant B) | The list cannot be refreshed | Scroll fallback; an old list is trusted for 7 days, then nothing is hidden |
 | The card's own data stops being readable | The sidebar shows no channel, so fewer videos are filtered | Channel link; otherwise the card stays visible |
 | Zen's access to youtube.com is off | Nothing works until the icon is clicked | The options page says so; checked before each manual check |
+| A video is hidden after it is already on screen | Results jump, mostly in searches full of low-view videos | Section 3.5. Accepting it keeps premieres safe |
 | A card has no channel ID or handle | Some low-view videos stay visible | No lookup is made: without an ID or handle the video stays visible |
 | Subscribing to a small channel between refreshes | Its videos could be hidden for up to a day | Manual refresh; documented limitation |
 | Signing is rejected or delayed | No signed install | Signing worked in Session 1. Unsigned fallback, untested |
@@ -889,21 +892,21 @@ SCOPE
 1. Restate the behavior in one or two sentences, including where it must not apply. Ask me only what would change the implementation.
 2. Choose the simplest type from section 3.3 of docs/PLAN.md and tell me why:
    - CSS-only: one registry entry and one rule in features.css. Limit it to a page with YouTube's own page container, not with data-ytdb-page, which changes up to a second before the screen does.
-   - Card filter: a registry entry, one file in extension/src/features/ and one manifest line. It receives a normalized card and a context with matchSubscription, and returns hide or keep with a reason. Its label line is added by itself. The decision log covers only low-views.
+   - Card filter: a registry entry, one file in extension/src/features/ and one manifest line. It receives a normalized card and a context with matchSubscription, and returns hide or keep with a reason. The core does the rest: its label line in dry-run, and hiding the card when dry-run is off. Add no CSS for it. The decision log covers only low-views.
    - Behavior: a registry entry, one file in extension/src/features/ and one manifest line. It runs on page navigation and returns a cleanup function if needed.
-   CSS-only features require Session 2 to be complete. Card filters and behaviors require Session 6. If the requirement is not met, stop and tell me.
+   Session 6 must be complete for any of them. If it is not, stop and tell me.
 3. If it needs markup that is not already verified in the repository, get it from me: give me an exact console command that prints a small, sanitized piece of the page, and wait for the output.
 4. Agree the acceptance criteria with me before coding. At minimum: it works on the requested pages, it does not affect others, it survives navigation without a page reload, what it hides does not appear while leaving the page (for example, when submitting a search), its toggle takes effect without reloading, and a CSS-only feature causes no flash.
-5. Implement it, with automated tests for any logic. For a card filter, have me check its labels in dry-run on every affected page before it hides anything.
+5. Implement it, with automated tests for any logic. For a card filter, have me check its labels in dry-run on every affected page before it hides anything. Dry-run is one switch for all filters, and I normally have it off, so a new filter that is on by default would hide cards as soon as it is installed: ask me to turn dry-run on before I install the version that has it, and to turn it off only after the labels are proven right.
 6. If the feature needs a change in the core, explain why and get my approval first. Only card-reader.js may know video card markup, except that rules in features.css may target Shorts cards and Mix cards (section 3.3 of docs/PLAN.md). A new field needed by a card filter is added in card-reader.js.
 7. Mark the entry in docs/NUISANCES.md as done, or add it if it was missing.
-8. Increase the version and guide me through a new permanent install with the method in section 4 of docs/PLAN.md: ./scripts/sign.sh, which I run in my own terminal, and the .xpi installed from about:addons, over the current version. Until Session 6 is complete, do not have me load or remove a temporary copy in Zen: it probably deletes the dry-run decision report. You never read the credentials file.
+8. Increase the version and guide me through a new permanent install with the method in section 4 of docs/PLAN.md: ./scripts/sign.sh, which I run in my own terminal, and the .xpi installed from about:addons, over the current version. Do not have me load a temporary copy in Zen: removing it probably deletes my settings and the subscription list. You never read the credentials file.
 
 EXCLUSIONS
 No other features, extra settings, new permissions or unrelated refactoring. If you notice another nuisance or improvement, mention it at the end without implementing it.
 
 FILES EXPECTED
-extension/src/features/registry.js, and either extension/src/features/features.css or a new file in extension/src/features/, extension/manifest.json, package.json, package-lock.json (through npm only), a test when there is logic or a CSS rule (test/hide-shorts.test.js is a model), docs/PROGRESS.md, docs/NUISANCES.md, and docs/PLAN.md only if something learned affects it.
+extension/src/features/registry.js, and either extension/src/features/features.css or a new file in extension/src/features/, extension/manifest.json, package.json, package-lock.json (through npm only), a test when there is logic or a CSS rule (models: test/hide-shorts.test.js for CSS, test/low-views.test.js for a card filter, test/behaviors.test.js for a behavior), docs/PROGRESS.md, docs/NUISANCES.md, and docs/PLAN.md only if something learned affects it.
 
 ACCEPTANCE CRITERIA
 You run:

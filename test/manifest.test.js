@@ -8,6 +8,9 @@ const test = require('node:test');
 const { JSDOM } = require('jsdom');
 const fixture = require('./fixtures/load.js');
 
+require('../extension/src/core/registry.js');
+require('../extension/src/features/registry.js');
+
 // The page's timers would keep the tests running.
 const windows = [];
 test.after(() => windows.forEach((window) => window.close()));
@@ -91,20 +94,26 @@ function runContentScripts({ html = '', href = 'https://www.youtube.com/', setti
 }
 
 const settled = () => new Promise((resolve) => { setImmediate(resolve); });
-const READY = { 'data-ytdb-loaded': '9.8.7', 'data-ytdb-page': 'home' };
+// The attributes of the page at home, with the CSS features that are on by default, except one.
+const readyWithout = (off) => ({
+  'data-ytdb-loaded': '9.8.7',
+  'data-ytdb-page': 'home',
+  ...Object.fromEntries(globalThis.YTDB.registry.byType('css')
+    .filter(({ id, defaultEnabled }) => defaultEnabled && id !== off).map(({ id }) => [`data-ytdb-${id}`, ''])),
+});
 
 test('the content scripts set every attribute at once, before reading storage', () => {
   const { attributes } = runContentScripts({});
-  assert.deepEqual(attributes(), { ...READY, 'data-ytdb-hide-shorts': '' });
+  assert.deepEqual(attributes(), readyWithout(null));
 });
 
 test('stored settings and later changes reach the page', async () => {
   const off = { version: 1, features: { 'hide-shorts': false } };
   const { attributes, change } = runContentScripts({ settings: off });
   await settled();
-  assert.deepEqual(attributes(), READY);
+  assert.deepEqual(attributes(), readyWithout('hide-shorts'));
   change({ version: 1, features: { 'hide-shorts': true } });
-  assert.deepEqual(attributes(), { ...READY, 'data-ytdb-hide-shorts': '' });
+  assert.deepEqual(attributes(), readyWithout(null));
 });
 
 test('labels every card, updates the labels, and removes them when dry-run is turned off', async () => {
@@ -161,7 +170,7 @@ async function openSearch(options) {
   return { ...page, requests };
 }
 const labelsOf = ({ document }) => [...document.querySelectorAll('[data-ytdb-label]')].map((card) => card.dataset.ytdbLabel);
-const lastLines = (page) => labelsOf(page).map((label) => label.split('\n').at(-1)).filter((line) => line.startsWith('low-views'));
+const lowViewsLines = (page) => labelsOf(page).flatMap((label) => label.split('\n')).filter((line) => line.startsWith('low-views: '));
 async function waitFor(condition) {
   for (let turn = 0; turn < 200 && !condition(); turn += 1) await settled();
   assert.ok(condition(), 'the expected state was not reached');
@@ -171,24 +180,63 @@ const UNCONFIRMED = 'low-views: keep · subscriptions-unconfirmed';
 
 test('with a list, the low-view video of another channel would be hidden, and nothing but the labels changes', async () => {
   const page = await openSearch({ lists: { [await subsKey()]: listOf(OTHER) } });
-  await waitFor(() => lastLines(page).includes(HIDE_LINE));
+  await waitFor(() => lowViewsLines(page).includes(HIDE_LINE));
   assert.deepEqual(page.requests, [], 'no channel is looked up');
-  assert.equal(lastLines(page).filter((line) => line === HIDE_LINE).length, 1);
+  assert.equal(lowViewsLines(page).filter((line) => line === HIDE_LINE).length, 1);
   const { document } = page;
   document.querySelectorAll('[data-ytdb-label]').forEach((card) => card.removeAttribute('data-ytdb-label'));
   assert.equal(document.body.innerHTML, new JSDOM(fixture.html('search')).window.document.body.innerHTML);
 });
 
+const hiddenIn = ({ document }) => [...document.querySelectorAll('[data-ytdb-hidden]')];
+const HIDING = { version: 1, features: {}, dryRun: false };
+
+// The search page with its low-view video hidden, and that card.
+async function openHidden() {
+  const page = await openSearch({ lists: { [await subsKey()]: listOf(OTHER) } });
+  await waitFor(() => lowViewsLines(page).includes(HIDE_LINE));
+  const [marked] = [...page.document.querySelectorAll('[data-ytdb-label]')].filter((card) => card.dataset.ytdbLabel.includes(HIDE_LINE));
+  assert.deepEqual(hiddenIn(page), [], 'dry-run hides nothing');
+  page.change(HIDING);
+  assert.deepEqual(hiddenIn(page), [marked], 'exactly what dry-run marked');
+  assert.deepEqual(labelsOf(page), []);
+  return { ...page, card: marked };
+}
+
+test('without dry-run, exactly the marked video is hidden, and dry-run or the toggle bring it back', async () => {
+  const page = await openHidden();
+  page.change({ ...HIDING, dryRun: true });
+  assert.deepEqual(hiddenIn(page), []);
+  assert.ok(lowViewsLines(page).includes(HIDE_LINE));
+  page.change(HIDING);
+  assert.equal(hiddenIn(page).length, 1);
+  page.change({ ...HIDING, features: { 'low-views': false } });
+  assert.deepEqual([hiddenIn(page), labelsOf(page)], [[], []]);
+});
+
+test('a hidden card comes back when its content changes', async () => {
+  const page = await openHidden();
+  page.card.querySelector('#metadata-line .inline-metadata-item').textContent = '5K views';
+  await settled();
+  assert.deepEqual(hiddenIn(page), []);
+});
+
+test('hidden cards come back when the tab no longer has a list to trust', async () => {
+  const page = await openHidden();
+  await page.storage.set({ [await subsKey()]: listOf(OTHER, Date.now() - 8 * DAY) });
+  await waitFor(() => hiddenIn(page).length === 0);
+});
+
 test('the labels follow the list: missing, then stored, then replaced', async () => {
   const page = await openSearch({ lists: { [await subsKey()]: { lastAttempt: { at: Date.now(), ok: false, error: 'x' } } } });
-  await waitFor(() => lastLines(page).includes(UNCONFIRMED));
-  assert.ok(!lastLines(page).includes(HIDE_LINE));
+  await waitFor(() => lowViewsLines(page).includes(UNCONFIRMED));
+  assert.ok(!lowViewsLines(page).includes(HIDE_LINE));
   await page.storage.set({ [await subsKey()]: listOf(OTHER) });
-  await waitFor(() => lastLines(page).includes(HIDE_LINE));
-  const [, , handle] = /\n(.*\n)?@([^ ]+) .*\nlow-views: WOULD HIDE/.exec(labelsOf(page).find((label) => label.endsWith(HIDE_LINE)));
+  await waitFor(() => lowViewsLines(page).includes(HIDE_LINE));
+  const [, , handle] = /\n(.*\n)?@([^ ]+) .*\nlow-views: WOULD HIDE/.exec(labelsOf(page).find((label) => label.includes(HIDE_LINE)));
   await page.storage.set({ [await subsKey()]: listOf({ id: 'UCx', handle, name: 'X' }, Date.now() + 1) });
-  await waitFor(() => lastLines(page).includes('low-views: keep · subscribed'));
-  assert.ok(!lastLines(page).includes(HIDE_LINE));
+  await waitFor(() => lowViewsLines(page).includes('low-views: keep · subscribed'));
+  assert.ok(!lowViewsLines(page).includes(HIDE_LINE));
 });
 
 test('a list that is too old, or of another account, is not used', async () => {
@@ -196,20 +244,20 @@ test('a list that is too old, or of another account, is not used', async () => {
   const old = await openSearch({ lists: { [await subsKey()]: { ...listOf(OTHER, Date.now() - 8 * DAY), lastAttempt: failed } } });
   const other = await openSearch({ lists: { [await subsKey('other||')]: listOf(OTHER), [await subsKey()]: { lastAttempt: failed } } });
   for (const page of [old, other]) {
-    await waitFor(() => lastLines(page).includes(UNCONFIRMED));
+    await waitFor(() => lowViewsLines(page).includes(UNCONFIRMED));
     for (let turn = 0; turn < 20; turn += 1) await settled();
-    assert.ok(!lastLines(page).includes(HIDE_LINE));
+    assert.ok(!lowViewsLines(page).includes(HIDE_LINE));
   }
 });
 
 test('a list is not used once the tab belongs to another account', async () => {
   const config = { ...pageConfig };
   const page = await openSearch({ config, lists: { [await subsKey()]: listOf(OTHER) } });
-  await waitFor(() => lastLines(page).includes(HIDE_LINE));
+  await waitFor(() => lowViewsLines(page).includes(HIDE_LINE));
   config.LOGGED_IN = false;
   page.change({ version: 1, features: {}, dryRun: true }); // Evaluates every card again.
-  assert.ok(!lastLines(page).includes(HIDE_LINE));
-  assert.ok(lastLines(page).includes(UNCONFIRMED));
+  assert.ok(!lowViewsLines(page).includes(HIDE_LINE));
+  assert.ok(lowViewsLines(page).includes(UNCONFIRMED));
 });
 
 test('decisions are logged only while dry-run is on', async () => {
@@ -224,7 +272,7 @@ test('decisions are logged only while dry-run is on', async () => {
   for (let turn = 0; turn < 50; turn += 1) await settled();
   assert.deepEqual([timers.length, labelsOf(off)], [0, []]);
   const on = await openSearch({ lists, before });
-  await waitFor(() => lastLines(on).includes(HIDE_LINE));
+  await waitFor(() => lowViewsLines(on).includes(HIDE_LINE));
   await Promise.all(timers.map((callback) => callback()));
   assert.equal(decisionsIn(on).filter((action) => action === 'hide').length, 1);
 });
@@ -363,8 +411,9 @@ test('the options page shows the decision report and clears it', async () => {
   assert.deepEqual(Object.keys(stored), ['subs:aa']);
 });
 
-test('the options page says that hiding is not available yet', async () => {
+test('the options page says that nothing is hidden by the filters until dry-run is off', async () => {
   const { text } = await openOptions();
-  assert.match(text('diagnostics'), /Hiding is not available yet/);
-  assert.match(text('features'), /fewer than 1,000 views/);
+  assert.match(text('diagnostics'), /While it is on, those videos stay visible/);
+  assert.doesNotMatch(text('diagnostics'), /not available/);
+  assert.match(text('features'), /Hides videos with fewer than 1,000 views/);
 });

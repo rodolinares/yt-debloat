@@ -20,6 +20,9 @@
         fingerprints.set(element, fingerprint);
         onCard(element, card, () => isCurrent(element, fingerprint));
       } catch (error) {
+        // The earlier result belongs to other content, and without a reading the card stays visible.
+        fingerprints.delete(element);
+        onClear(element);
         onError('card', error);
       }
     }

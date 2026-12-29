@@ -53,7 +53,7 @@
   document.getElementById('diagnostics').append(createRow({
     name: 'Dry-run',
     description: 'Shows a label on each video card with what was read and what would be hidden. '
-      + 'Hiding is not available yet: turning this off only removes the labels.',
+      + 'While it is on, those videos stay visible. Turn it off to hide them.',
     read: ({ dryRun }) => dryRun,
     store: settings.setDryRun,
   }));
