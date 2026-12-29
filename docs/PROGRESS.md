@@ -16,6 +16,7 @@ A session is **complete** only when all its acceptance criteria are met and conf
 | 5. View filter in dry-run | Complete |
 | 6. Enable hiding | Complete |
 | Feature: hide-shorts | Complete |
+| Feature: hide-mixes | Merged, one check open (low-view filter in Zen) |
 
 ## Entry template
 
@@ -401,3 +402,50 @@ The user confirmed the criteria and approved the commit and the merge on 2026-12
 - While dry-run is on, the labels squeeze the cards on home. It is in `docs/NUISANCES.md`.
 
 **For the next session:** the numbered sessions are finished. Use the repeatable feature prompt in section 8 of the plan. A new card filter hides cards as soon as it is installed if dry-run is off, so turn dry-run on first.
+
+## Feature session: hide-mixes (2026-12-29) - merged, one check open
+
+**Completed:** `hide-mixes`, a CSS-only feature that hides Mixes on every page and on the player's end screen. Version 1.1.0, signed and permanently installed.
+
+**Files changed:** `extension/manifest.json`, `extension/src/features/{registry.js,features.css}`, `test/hide-mixes.test.js`, `package.json`, `package-lock.json`, `docs/*`, `CLAUDE.md`.
+
+**Decisions and reasons:**
+- CSS-only, because the markup identifies every Mix. No flash, no core change and no dry-run.
+- A Mix needs the stack and a `list=RD` link that is not `list=RDCLAK`. The link alone would hide ordinary videos, and the stack alone would hide playlists.
+- The user approved hiding Mixes on the end screen, and leaving visible the panel of a Mix that is playing and an artist's "Mix" button in search.
+
+**Verified findings (YouTube, Zen):**
+- Section 2.1 of the plan has the markup, including the playlists of YouTube's editors, which look like Mixes in their links.
+- The value of `data-is-mix` comes from YouTube's own stylesheet, and was then seen on a real end screen in Zen.
+- YouTube hides old search results with its own `hidden` attribute. It looked like a wrong hide in one check: 16 videos, the same with the feature on and off.
+
+**Deviations from the plan:**
+- The tests were written before the rule in one group, not one case at a time.
+- The end screen is not a card on a page, so the exception in section 3.3 of the plan was extended.
+- `CLAUDE.md` and the repeatable prompt now say that headless browsers start muted, at the user's request.
+- The user ran `scripts/sign.sh` from this conversation with `!`. Its output had no credentials.
+- The extension also ran signed out in headless Firefox 151, from scripts outside the repository.
+
+**Test results:** `npm test`: 227 pass, 0 fail. `npm run lint`: 0 errors, 0 warnings.
+
+**Acceptance criteria:**
+- C1. Met. See the test results.
+- C2. Met. The diff has only this feature, its version and the documents.
+- R1. The agreed criteria:
+  - A1, no Mix visible. Met. Zen, 0 visible at any moment: 17 found on home and 2 in search. On a video page, 7 beside the video and 1 on the end screen were hidden, and appeared only with the rule off. The user saw no gap on the end screen.
+  - A2, playlists and videos stay. Met. Zen: the playlist found in search stayed, and so did 2 other suggestions on the end screen. Signed out: 0 of 38 other collections and 0 of 327 videos with `list=RD` hidden.
+  - A3, navigation without a reload. Met. Zen: home and search in one visit. Signed out: search, video and a new search, with a Mix visible in 0 of 538 frames.
+  - A4, the toggle in an open tab. Met. The user confirmed it in Zen.
+  - A5, no flash in 5 reloads. Met. The user confirmed it in Zen.
+  - A6, the other features. Zen: 10 Shorts found on home, 0 visible. The low-view filter was not confirmed in Zen with 1.1.0. Its code did not change and its automated tests pass.
+- R2. Open: Hide Shorts is confirmed, the low-view filter is not (A6).
+- R3. Met. Zen reports version 1.1.0.
+
+The user approved the commit and the merge on 2026-12-29, after seeing that the low-view check was still open.
+
+**Known problems:**
+- If YouTube gives another kind of playlist a link with `list=RD`, it would be hidden. Only `RDCLAK` is known.
+
+**For the next session:** the entry about the dry-run labels in `docs/NUISANCES.md` is still new.
+
+**To close the open check:** in Zen, with dry-run off, search for a topic with many small channels, sort by the most recent uploads and scroll. `document.querySelectorAll('ytd-search [data-ytdb-hidden]').length` must be 1 or more, and no card may have `data-ytdb-label`. Then mark this session as complete.

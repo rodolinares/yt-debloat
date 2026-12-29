@@ -33,6 +33,7 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 - Never request, store or print cookies, tokens, account identifiers or signing credentials. Credentials live in `~/.config/yt-debloat/amo.env`; do not read that file. The user runs signing in their own terminal.
 - Unhook is no longer installed. If it returns, it must be disabled during checks in Zen.
 - If the extension does not run in Zen (`data-ytdb-loaded` is `null`), first check its access to www.youtube.com in `about:addons`, **Permissions**.
+- Start headless browsers muted: the user hears them.
 - Automate what can be checked signed out before asking the user, and leave them only what needs their session or Zen. Signed-out results do not replace their checks.
 
 ## Commands

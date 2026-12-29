@@ -13,6 +13,13 @@
       defaultEnabled: true,
     },
     {
+      id: 'hide-mixes',
+      type: 'css',
+      name: 'Hide Mixes',
+      description: 'Removes the Mixes that YouTube generates, on every page and on the end screen of a video. Playlists stay.',
+      defaultEnabled: true,
+    },
+    {
       id: 'low-views',
       type: 'card-filter',
       name: 'Filter low-view videos from other channels',

@@ -69,6 +69,15 @@ Shorts in other places, seen in the `hide-shorts` session:
 - **Channel home page:** `ytd-reel-shelf-renderer`. **Shorts tab:** `ytd-rich-grid-renderer[is-shorts-grid]`. **Channel search and hashtag lists**, seen signed out: ordinary `ytd-video-renderer` and `ytd-rich-grid-media` with `/shorts/` links.
 - **Subscriptions and playlists** were not looked at.
 
+Mixes, seen in the `hide-mixes` session:
+- **Card:** a `yt-lockup-view-model` with `yt-collection-thumbnail-view-model`, the badge "Mix" and a link with `list=RD...`. Prefixes seen: `RD`, `RDMM`, `RDEM` and `RDGMEM`.
+- **Playlists made by YouTube's editors** use the same card with `list=RDCLAK...`, and in search also `start_radio=1`. Their badge is a number of videos or songs. They are not Mixes.
+- **Other stacks:** `PL...`, albums with `OLAK5uy...`, and channel stations with the badge "STATION" and no list.
+- **Ordinary videos** can have `list=RD...` on home and beside a video too, not only in search, seen signed out. They have no stack.
+- **End screen of the player:** `.ytp-modern-videowall-still` (also `.ytp-videowall-still` and `.ytp-autonav-suggestion-card`), with `data-is-mix="true"` for a Mix. YouTube's own stylesheet uses that value to show the "Mix" label.
+- **Playing a Mix** shows `ytd-playlist-panel-renderer`. An artist's box in search has a "Mix" button, which is a link and not a card.
+- **YouTube hides old search results itself**, with the `hidden` attribute, while it loads a new search. A check that counts hidden cards must ignore them.
+
 Facts that affect the reader:
 - **View counts are often bare numbers**: `104`, `22M`, `0`. Others still say "views". In lockup cards the `aria-label` is "724 views" or "11 million views".
 - **Ages are short**: `43 min ago` (with a non-breaking space), `6h ago`, `1mo ago`, `Streamed 12h ago`. A search card may have a count and no age.
@@ -146,7 +155,7 @@ Every feature is an entry in `extension/src/features/registry.js`:
 
 A test checks that registry, CSS and manifest agree, so an incomplete feature fails `npm test`.
 
-**Card markup in `features.css`.** Only `card-reader.js` knows the markup of video cards, and `features.css` targets page sections. I approved one exception after Session 5: rules in `features.css` may also target Shorts cards and Mix cards, so that both can be hidden with CSS only, without a flash and before Session 6. It covers no other card. The cost is that a change in YouTube's card markup may need a fix in both files. Section 2.1 has the verified markup. Mixes and ordinary playlists use the same element, and search adds `list=RD...` to links of ordinary videos, so a Mix rule must leave both visible.
+**Card markup in `features.css`.** Only `card-reader.js` knows the markup of video cards, and `features.css` targets page sections. I approved one exception after Session 5: rules in `features.css` may also target Shorts cards and Mix cards, so that both can be hidden with CSS only, without a flash and before Session 6. It covers no other card. The cost is that a change in YouTube's card markup may need a fix in both files. Section 2.1 has the verified markup. Mixes and ordinary playlists use the same element, and search adds `list=RD...` to links of ordinary videos, so a Mix rule must leave both visible. In the `hide-mixes` session I extended the exception to the Mixes on the player's end screen.
 
 ### 3.4 Settings and no-flash CSS
 
@@ -421,7 +430,9 @@ One feature per session, from `docs/NUISANCES.md`. Any type of feature can be ad
 **Done: `hide-shorts`** (version 0.6.0) replaced `hide-home-shorts`, so that there is a single Shorts toggle.
 - It covers home, the video page and the Shorts button of the left menu. I narrowed it to those during the session. Shorts stay visible everywhere else.
 - The ID `hide-home-shorts` is retired and must not be used again. Its stored value is ignored as an unknown ID.
-- `test/hide-shorts.test.js` applies the real stylesheet to the fixtures and to invented markup. It is a model for testing another CSS-only feature, such as Mixes.
+- `test/hide-shorts.test.js` applies the real stylesheet to the fixtures and to invented markup. It is a model for testing another CSS-only feature.
+
+**Done: `hide-mixes`** (version 1.1.0) hides Mix cards on every page and on the player's end screen. Playlists stay, also those of YouTube's editors. The panel of a Mix that is playing and an artist's "Mix" button in search stay visible.
 
 ## 6. Risks
 
@@ -873,7 +884,7 @@ WORKING RULES
 - When information is missing or uncertain, videos stay visible.
 - Unhook is no longer installed. If I reinstall it, ask me to disable it before any check in Zen.
 - Before any check in Zen, make sure that the access to www.youtube.com is on in about:addons, yt-debloat, Permissions. If it is off, the extension runs on a page only after I click its icon, and data-ytdb-loaded is null.
-- Before asking me for a manual check, automate what can be checked signed out, for example with the extension in a headless Firefox and a temporary profile, from scripts outside the repository. Leave me only what needs my signed-in session or Zen, preferably as one console command whose output has no titles, channels or video IDs. Signed-out results do not replace my checks.
+- Before asking me for a manual check, automate what can be checked signed out, for example with the extension in a headless Firefox, muted, and a temporary profile, from scripts outside the repository. Leave me only what needs my signed-in session or Zen, preferably as one console command whose output has no titles, channels or video IDs. Signed-out results do not replace my checks.
 
 THE FEATURE I WANT
 >>> DESCRIBE THE FEATURE HERE, REPLACING THESE LINES <<<

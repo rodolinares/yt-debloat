@@ -13,3 +13,11 @@ html[data-ytdb-hide-shorts] ytd-guide-entry-renderer:has(a[title="Shorts"]:not([
 html[data-ytdb-hide-shorts] ytd-mini-guide-entry-renderer:has(a[href^="/shorts/"]) {
   display: none !important;
 }
+
+/* Every page. Playlists use the same card, videos can have list=RD in their links, and the playlists of YouTube's
+   editors have list=RDCLAK, so a Mix needs both the stack and its own kind of list. The last selector is the end screen. */
+html[data-ytdb-hide-mixes] ytd-rich-item-renderer:has(a.ytLockupViewModelContentImage[href*="list=RD"]:not([href*="list=RDCLAK"]) yt-collection-thumbnail-view-model),
+html[data-ytdb-hide-mixes] yt-lockup-view-model:has(a.ytLockupViewModelContentImage[href*="list=RD"]:not([href*="list=RDCLAK"]) yt-collection-thumbnail-view-model),
+html[data-ytdb-hide-mixes] :is(.ytp-modern-videowall-still, .ytp-videowall-still, .ytp-autonav-suggestion-card)[data-is-mix="true"] {
+  display: none !important;
+}
