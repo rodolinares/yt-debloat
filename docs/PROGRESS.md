@@ -16,7 +16,7 @@ A session is **complete** only when all its acceptance criteria are met and conf
 | 5. View filter in dry-run | Complete |
 | 6. Enable hiding | Complete |
 | Feature: hide-shorts | Complete |
-| Feature: hide-mixes | Merged, one check open (low-view filter in Zen) |
+| Feature: hide-mixes | Complete |
 
 ## Entry template
 
@@ -403,7 +403,7 @@ The user confirmed the criteria and approved the commit and the merge on 2026-12
 
 **For the next session:** the numbered sessions are finished. Use the repeatable feature prompt in section 8 of the plan. A new card filter hides cards as soon as it is installed if dry-run is off, so turn dry-run on first.
 
-## Feature session: hide-mixes (2026-12-29) - merged, one check open
+## Feature session: hide-mixes (2026-12-29) - complete
 
 **Completed:** `hide-mixes`, a CSS-only feature that hides Mixes on every page and on the player's end screen. Version 1.1.0, signed and permanently installed.
 
@@ -437,15 +437,13 @@ The user confirmed the criteria and approved the commit and the merge on 2026-12
   - A3, navigation without a reload. Met. Zen: home and search in one visit. Signed out: search, video and a new search, with a Mix visible in 0 of 538 frames.
   - A4, the toggle in an open tab. Met. The user confirmed it in Zen.
   - A5, no flash in 5 reloads. Met. The user confirmed it in Zen.
-  - A6, the other features. Zen: 10 Shorts found on home, 0 visible. The low-view filter was not confirmed in Zen with 1.1.0. Its code did not change and its automated tests pass.
-- R2. Open: Hide Shorts is confirmed, the low-view filter is not (A6).
+  - A6, the other features. Met. Zen: 10 Shorts found on home, 0 visible. The user confirmed in Zen that the low-view filter works with 1.1.0.
+- R2. Met. See A6.
 - R3. Met. Zen reports version 1.1.0.
 
-The user approved the commit and the merge on 2026-12-29, after seeing that the low-view check was still open.
+The user approved the commit and the merge on 2026-12-29, and confirmed the last check, the low-view filter, after the merge.
 
 **Known problems:**
 - If YouTube gives another kind of playlist a link with `list=RD`, it would be hidden. Only `RDCLAK` is known.
 
 **For the next session:** the entry about the dry-run labels in `docs/NUISANCES.md` is still new.
-
-**To close the open check:** in Zen, with dry-run off, search for a topic with many small channels, sort by the most recent uploads and scroll. `document.querySelectorAll('ytd-search [data-ytdb-hidden]').length` must be 1 or more, and no card may have `data-ytdb-label`. Then mark this session as complete.
