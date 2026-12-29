@@ -32,6 +32,7 @@
   const SAYS_VIEWS = /\bviews?$/i;
   const CHANNEL_ID = /^UC[\w-]{22}$/;
   const MAX_VALUES = 6000;
+  const TOO_LARGE = Symbol('too large');
 
   const NO_CHANNEL = { channelId: null, handle: null, channelName: null, severalChannels: false };
 
@@ -55,7 +56,8 @@
     return (typeof own?.rawProps?.data === 'function' ? own.rawProps.data() : own?.data) ?? null;
   };
 
-  // The channels in a card's own data (ID to handle), or null if the data does not belong to this video.
+  // The channels in a card's own data (ID to handle), null if the data does not belong to this video,
+  // or TOO_LARGE if it was not read completely, because there could be more channels.
   // The data is searched by value, so it keeps working if YouTube moves the channel to another place.
   function findChannels(data, videoId) {
     const channels = new Map();
@@ -63,7 +65,7 @@
     const queue = [data];
     let hasVideo = false;
     for (let index = 0; index < queue.length; index += 1) {
-      if (index >= MAX_VALUES) return null; // Not read completely, so there could be more channels.
+      if (index >= MAX_VALUES) return TOO_LARGE;
       const object = queue[index];
       if (seen.has(object) || typeof object.nodeType === 'number') continue;
       seen.add(object);
@@ -141,6 +143,7 @@
       // The link is still there.
     }
     if (channels?.size > 1 || card.querySelector(SEVERAL_CHANNELS)) return { ...NO_CHANNEL, severalChannels: true };
+    if (channels === TOO_LARGE) return { ...NO_CHANNEL, channelName };
     const [[id, handle] = [null, null]] = channels ?? [];
     const differ = (a, b) => a !== null && b !== null && a !== b;
     if (differ(id, linked.id) || differ(handle, linked.handle)) return { ...NO_CHANNEL, channelName };

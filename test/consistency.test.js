@@ -49,6 +49,11 @@ test('registry, CSS and manifest agree', () => {
   assert.ok(content.css.includes('src/features/features.css'));
 });
 
+test('every feature is on by default', () => {
+  const off = globalThis.YTDB.registry.all().filter(({ defaultEnabled }) => !defaultEnabled);
+  assert.deepEqual(off.map(({ id }) => id), []);
+});
+
 test('the check finds each kind of inconsistency', () => {
   const rule = (id) => `html[data-ytdb-${id}][data-ytdb-page="home"] x { display: none; }`;
   const check = (changes) => findProblems({ entries: [], css: '', scripts: [], exists: () => true, ...changes });

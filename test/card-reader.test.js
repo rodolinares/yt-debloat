@@ -225,6 +225,16 @@ test('several channels give no single channel', () => {
   assert.deepEqual(pick(open('home', { data: { 0: data } }).read(0)), none);
 });
 
+test('own data too large to read completely gives no channel, because there could be more', () => {
+  const data = ownData('vid00000001', {
+    first: endpoint(id(1), 'example-channel-1'),
+    filler: Array.from({ length: 6000 }, () => ({})),
+    last: { deeper: endpoint(id(2), 'other') },
+  });
+  const { channelId, handle } = open('home', { data: { 0: data } }).read(0);
+  assert.deepEqual([channelId, handle], [null, null]);
+});
+
 test('mixes, playlists and Shorts report no channel or count', () => {
   for (const [surface, index] of [['home', 5], ['home', 6], ['search', 3], ['search', 4], ['watch', 3]]) {
     const { viewCount, viewText, channelId, handle, channelName, severalChannels } = open(surface).read(index);
