@@ -9,7 +9,7 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 - Manifest V3 WebExtension in plain JavaScript. No build step, no framework, nothing from npm in the shipped extension.
 - Never copy code from Unhook (All Rights Reserved). Never use the official YouTube Data API.
 - Three feature types: `css`, `card-filter`, `behavior`. Each has a registry entry and its own toggle. The options page is generated from the registry.
-- Only `extension/src/core/card-reader.js` may know YouTube's video card markup.
+- Only `extension/src/core/card-reader.js` may know YouTube's video card markup. One approved exception: rules in `features.css` may target Shorts and Mix cards (section 3.3 of `docs/PLAN.md`).
 - Cards are re-evaluated when their content changes, never permanently marked as processed.
 - When data is missing or uncertain, the video stays visible. Livestreams and premieres always stay visible.
 - Dry-run must be proven correct before any card filter hides anything.

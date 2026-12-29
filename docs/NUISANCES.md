@@ -8,6 +8,8 @@ Status: `new`, `planned`, `done` or `discarded`.
 |---|---|---|---|---|
 | 2026-12-28 | Home | The Shorts section | Hide the section | done (Session 2) |
 | 2026-12-28 | Home, search, watch sidebar | Videos under 1,000 views from channels I am not subscribed to | Hide them | planned (Sessions 3 to 6) |
+| 2026-12-28 | Everywhere they appear except search, including home and the video page | Shorts | Hide them all, but keep showing them in search results (`/results`). Also hide the Shorts button in YouTube's left menu. Keep the Shorts tab on channel pages. `/shorts` itself is not blocked, redirected or changed: Shorts opened there load and play normally | new |
+| 2026-12-28 | Everywhere they appear | Mixes, YouTube's auto-generated playlists | Hide them all | new |
 
 ## Wrong decisions during dry-run
 

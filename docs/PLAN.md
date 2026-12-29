@@ -140,6 +140,8 @@ Every feature is an entry in `extension/src/features/registry.js`:
 
 A test checks that registry, CSS and manifest agree, so an incomplete feature fails `npm test`.
 
+**Card markup in `features.css`.** Only `card-reader.js` knows the markup of video cards, and `features.css` targets page sections. I approved one exception after Session 5: rules in `features.css` may also target Shorts cards and Mix cards, so that both can be hidden with CSS only, without a flash and before Session 6. It covers no other card. The cost is that a change in YouTube's card markup may need a fix in both files. Section 2.1 has the verified markup. Mixes and ordinary playlists use the same element, and search adds `list=RD...` to links of ordinary videos, so a Mix rule must leave both visible.
+
 ### 3.4 Settings and no-flash CSS
 
 `storage.local` key `settings`: `{ version: 1, features: { [id]: boolean }, dryRun: true }`. Missing IDs use `defaultEnabled`; unknown IDs are ignored.
@@ -257,7 +259,7 @@ A temporary extension disappears when Zen closes, and its stored settings may go
 
 **Six numbered sessions after Session 0.**
 
-Why six: the assumptions need one session of their own, because their results can change all later work. The core, card reading and subscriptions each need different live evidence and can fail independently. The decision and the hiding are separate because dry-run must be proven through real use first, and that takes days, not one sitting. Fewer sessions would mix unproven parts or skip the proving period. More would produce pieces I could not verify in the browser.
+Why six: the assumptions need one session of their own, because their results can change all later work. The core, card reading and subscriptions each need different live evidence and can fail independently. The decision and the hiding are separate because dry-run must be proven through real use first, and that takes a varied sample, not a few checks. Fewer sessions would mix unproven parts or skip the proving period. More would produce pieces I could not verify in the browser.
 
 | Session | Result | Depends on |
 |---|---|---|
@@ -266,7 +268,7 @@ Why six: the assumptions need one session of their own, because their results ca
 | 3. Card reading | Labels with parsed data on every card | 1, 2 |
 | 4. Subscriptions | Complete stored list with refresh | 1, 2 |
 | 5. View filter in dry-run | Labels with decisions, nothing hidden | 3, 4 |
-| 6. Enable hiding | Filter active, version 1.0.0 installed | 5, and at least 2 days of dry-run use |
+| 6. Enable hiding | Filter active, version 1.0.0 installed | 5, and the dry-run sample |
 
 In the criteria below, **C** checks are run by Claude and **R** checks are performed by me in Zen.
 
@@ -379,7 +381,9 @@ In the criteria below, **C** checks are run by Claude and **R** checks are perfo
 - R3. Channel, playlist and history pages show no hide decision.
 - R4. The dry-run build is permanently installed for the proving period.
 
-**Proving period before Session 6:** at least 2 days of normal use. Note any wrong label in `docs/NUISANCES.md`.
+**Dry-run sample before Session 6:** the decision report must have at least 30 distinct would-hide videos, some from each of home, search and the watch sidebar, collected with several searches on topics I really watch. No minimum time is needed. Note any wrong label in `docs/NUISANCES.md`.
+
+I replaced the original 2 days of use with this sample after Session 5, because variety finds wrong decisions better than time. The cost is less real use of the daily refresh of the subscription list, which Session 4 tested with a list made artificially old.
 
 ### Session 6: Enable hiding
 
@@ -389,12 +393,12 @@ In the criteria below, **C** checks are run by Claude and **R** checks are perfo
 
 **Exclusions.** New features, new surfaces, threshold settings.
 
-**Depends on.** Session 5 and the proving period.
+**Depends on.** Session 5 and the dry-run sample.
 
 **Files.** `extension/src/core/card-pipeline.js`, `extension/src/core/core.css`, `extension/src/features/registry.js`, `extension/src/options/*`, `extension/manifest.json`, `package.json`, `package-lock.json`, `test/card-pipeline.test.js`, `test/consistency.test.js`, `test/manifest.test.js`, other files only for errors found in the report, `docs/*`, `CLAUDE.md`.
 
 **Acceptance.**
-- C1. The report covers at least 2 days and 30 distinct would-hide videos, with no wrong hide. If there are fewer than 30, all of them are checked and I explicitly accept the smaller sample.
+- C1. The report has at least 30 distinct would-hide videos, some from each of the three surfaces and from several searches, with no wrong hide. If the sample falls short, all of its videos are checked and I explicitly accept it.
 - C2. Every error found has a regression test. After a fix to the decision, the affected cases are checked again in dry-run before hiding is enabled.
 - C3. Tests and lint pass, including: hidden cards reappear when content changes, the feature is turned off, or dry-run is turned on.
 - R1. With dry-run on, I choose 5 would-hide videos, then turn it off, and they disappear.
@@ -405,6 +409,11 @@ In the criteria below, **C** checks are run by Claude and **R** checks are perfo
 ### Repeatable feature session (not counted)
 
 One feature per session, from `docs/NUISANCES.md`. CSS-only features can be added after Session 2. Card filters and behaviors, after Session 6.
+
+**Approved for the Shorts session:** a new CSS-only feature, `hide-shorts`, replaces `hide-home-shorts`, so that there is a single Shorts toggle. Its scope is the Shorts entry in `docs/NUISANCES.md`.
+- Remove the registry entry and the rule of `hide-home-shorts` in the same change. This does not break the rule that IDs are never renamed: the old ID is retired and must not be used again.
+- The new feature is on by default and does not inherit the old toggle's stored value, which is ignored as an unknown ID.
+- Keep what `hide-home-shorts` proved: the regression test in `test/consistency.test.js` for leaving home with a search must cover the new rule, and home sections that are not Shorts stay visible.
 
 ## 6. Risks
 
@@ -776,7 +785,7 @@ You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaS
 BEFORE DOING ANYTHING ELSE
 1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
 2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
-3. Confirm that every Session 5 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. Then ask me whether I have used the dry-run build normally for at least 2 days. If not, stop.
+3. Confirm that every Session 5 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. Then ask me whether the decision report in the options page has the dry-run sample: at least 30 distinct would-hide videos, some from each of home, search and the watch sidebar, collected with several searches on topics I really watch. No minimum time is needed. If it falls short, tell me what is missing and stop, unless I explicitly accept a smaller sample.
 4. Compare the documents with the code and report every mismatch to me before proceeding. If Session 5 is not complete, or a mismatch affects this work, stop and ask me how to continue.
 5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this session, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
 6. If there is nothing to resume, create, from main, the branch session-6-hiding.
@@ -796,7 +805,7 @@ Prove that the dry-run decisions are right, and only then hide the videos it mar
 
 SCOPE, IN THIS ORDER
 1. Ask me to open the options page, click Copy report, and paste the decision report here, along with any wrong labels I noted in docs/NUISANCES.md. Do not save the report in the repository, because it reflects my activity.
-2. Review it with me. Point out suspicious entries, and have me check would-hide videos: real view count, channel, and whether I am subscribed. The sample must cover at least 30 distinct would-hide videos, or all of them if there are fewer. The report starts with its period, the number of distinct would-hide videos and a count for each reason, and has a link to each video. If it has many entries with the reason channel-unresolved, tell me, and ask whether I want the oEmbed lookup that Session 5 left out (section 3.7 of docs/PLAN.md).
+2. Review it with me. Point out suspicious entries, and have me check would-hide videos: real view count, channel, and whether I am subscribed. The sample must cover at least 30 distinct would-hide videos, some from each of the three surfaces, or all of them if I accepted a smaller sample. Count the videos and surfaces with a command, not by eye. The report starts with its period, the number of distinct would-hide videos and a count for each reason, and has a link to each video. If it has many entries with the reason channel-unresolved, tell me, and ask whether I want the oEmbed lookup that Session 5 left out (section 3.7 of docs/PLAN.md).
 3. For each error, find the cause and write a failing regression test before fixing it. If a fix changes a decision, check the affected cases again in dry-run. Do not continue while any wrong hide is unexplained.
 4. Ask for my explicit approval to enable hiding, and wait for it.
 5. Add the hide action to extension/src/core/card-pipeline.js, with an attribute on the outer card element and a static rule in extension/src/core/core.css. It applies only when dry-run is off and the decision is hide. When a card's content changes, remove the attribute at once and evaluate again. Turning the feature off or dry-run on must restore every card without reloading. In search, a card is recognized as a video only when YouTube draws its duration, as the thumbnail nears the screen, so it would be hidden at that moment. Session 5 left a test in test/consistency.test.js that forbids any hiding in core.css and any style change by the scripts: replace it with one that allows only this rule. test/manifest.test.js also checks that nothing but the labels changes. Check whether results visibly jump while scrolling. If they do, show me the evidence and ask before changing how a video is recognized.
@@ -812,7 +821,7 @@ extension/src/core/card-pipeline.js and core.css, extension/src/features/registr
 
 ACCEPTANCE CRITERIA
 You run:
-C1. The dry-run report covers at least 2 days and 30 distinct would-hide videos with no wrong hide. If there are fewer than 30, all were checked and I explicitly accepted the smaller sample.
+C1. The dry-run report has at least 30 distinct would-hide videos, some from each of the three surfaces and from several searches, with no wrong hide. If the sample fell short, all of its videos were checked and I explicitly accepted it.
 C2. Every error found has a regression test, and the affected cases were checked again in dry-run.
 C3. npm test and npm run lint pass, including tests that hidden cards reappear when their content changes, the feature is turned off, or dry-run is turned on.
 I perform in Zen:
@@ -880,7 +889,7 @@ SCOPE
 3. If it needs markup that is not already verified in the repository, get it from me: give me an exact console command that prints a small, sanitized piece of the page, and wait for the output.
 4. Agree the acceptance criteria with me before coding. At minimum: it works on the requested pages, it does not affect others, it survives navigation without a page reload, what it hides does not appear while leaving the page (for example, when submitting a search), its toggle takes effect without reloading, and a CSS-only feature causes no flash.
 5. Implement it, with automated tests for any logic. For a card filter, have me check its labels in dry-run on every affected page before it hides anything.
-6. If the feature needs a change in the core, explain why and get my approval first. Only card-reader.js may know video card markup, and a new field needed by a card filter is added there.
+6. If the feature needs a change in the core, explain why and get my approval first. Only card-reader.js may know video card markup, except that rules in features.css may target Shorts cards and Mix cards (section 3.3 of docs/PLAN.md). A new field needed by a card filter is added in card-reader.js.
 7. Mark the entry in docs/NUISANCES.md as done, or add it if it was missing.
 8. Increase the version and guide me through a new permanent install with the method in section 4 of docs/PLAN.md: ./scripts/sign.sh, which I run in my own terminal, and the .xpi installed from about:addons. You never read the credentials file.
 

@@ -295,3 +295,11 @@ The user confirmed the criteria and approved the commit and the merge on 2026-12
 - A label is not updated at the exact moment a list expires, but within an hour or on the next navigation.
 
 **For the next session:** Session 6 needs at least 2 days of normal use in dry-run. Wrong labels go in `docs/NUISANCES.md`. Do not click **Clear** in the options page before Session 6.
+
+## Plan changes after Session 5 (2026-12-28)
+
+No code changed. The user approved each change.
+
+- **Session 6 no longer needs 2 days of dry-run use.** This corrects "For the next session" in the Session 5 entry. It needs a sample instead: at least 30 distinct would-hide videos, some from each of home, search and the watch sidebar, collected with several searches on topics the user really watches. The reason is in section 5 of the plan.
+- Rules in `features.css` may target Shorts and Mix cards (section 3.3 of the plan).
+- `hide-shorts` will replace `hide-home-shorts` (section 5 of the plan, repeatable feature session).
