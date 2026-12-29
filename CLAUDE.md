@@ -19,7 +19,7 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 
 - Extension code in `extension/`, throwaway diagnostics in `probe/`, tests in `test/`.
 - Content scripts see page objects through Firefox's wrappers. Iterators such as `URLSearchParams.keys()` cannot be looped over there, although they work in Node and jsdom.
-- Card fixtures are in `test/fixtures/`, with invented IDs, channels and titles. Verified markup is in section 2.1 of `docs/PLAN.md`.
+- Card fixtures are in `test/fixtures/`, with invented IDs, channels and titles, and are opened in jsdom with `test/fixtures/load.js`. Verified markup is in section 2.1 of `docs/PLAN.md`.
 - Classic scripts that attach to `globalThis.YTDB`, loaded in manifest order. Page attributes use the prefix `data-ytdb-`.
 - `data-ytdb-page` follows the URL, which changes up to a second before YouTube replaces the page. Limit CSS rules with YouTube's page container instead.
 - One branch per session, fast-forwarded into `main` after the user confirms the acceptance criteria. No `Co-Authored-By` trailers.
@@ -29,7 +29,8 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 
 - Claude cannot see the user's signed-in YouTube or Zen. Give exact steps, say exactly what to paste back, and wait. Never guess.
 - Never request, store or print cookies, tokens, account identifiers or signing credentials. Credentials live in `~/.config/yt-debloat/amo.env`; do not read that file. The user runs signing in their own terminal.
-- Unhook must be disabled during checks in Zen.
+- Unhook is no longer installed. If it returns, it must be disabled during checks in Zen.
+- Automate what can be checked signed out before asking the user, and leave them only what needs their session or Zen. Signed-out results do not replace their checks.
 
 ## Commands
 

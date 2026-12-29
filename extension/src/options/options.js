@@ -4,30 +4,31 @@
   const { YTDB } = globalThis;
   const settings = YTDB.createSettings({ registry: YTDB.registry, storage: browser.storage });
   const status = document.getElementById('status');
-  const toggles = new Map();
+  const toggles = [];
 
   function showError(message, error) {
     status.textContent = message;
     console.error(`[yt-debloat] ${message}`, error);
   }
 
-  async function save(id, toggle) {
-    const enabled = toggle.checked;
+  async function save(toggle, store) {
+    const value = toggle.checked;
     status.textContent = '';
     try {
-      await settings.setEnabled(id, enabled);
+      await store(value);
     } catch (error) {
-      toggle.checked = !enabled;
+      toggle.checked = !value;
       showError('The change could not be saved.', error);
     }
   }
 
-  function createRow({ id, name, description }) {
+  // `read` takes the switch's value from the settings, and `store` saves a new one.
+  function createRow({ name, description, read, store }) {
     const toggle = document.createElement('input');
     toggle.type = 'checkbox';
     toggle.disabled = true; // Until the settings are read.
-    toggle.addEventListener('change', () => save(id, toggle));
-    toggles.set(id, toggle);
+    toggle.addEventListener('change', () => save(toggle, store));
+    toggles.push({ toggle, read });
 
     const title = document.createElement('strong');
     title.textContent = name;
@@ -43,12 +44,23 @@
     return row;
   }
 
-  document.getElementById('features').append(...YTDB.registry.all().map(createRow));
+  document.getElementById('features').append(...YTDB.registry.all().map(({ id, name, description }) => createRow({
+    name,
+    description,
+    read: ({ features }) => features[id],
+    store: (enabled) => settings.setEnabled(id, enabled),
+  })));
+  document.getElementById('diagnostics').append(createRow({
+    name: 'Dry-run',
+    description: 'Shows a label with what was read from each video card. No video is hidden.',
+    read: ({ dryRun }) => dryRun,
+    store: settings.setDryRun,
+  }));
 
   settings
-    .watch(({ features }) => {
-      for (const [id, toggle] of toggles) {
-        toggle.checked = features[id];
+    .watch((current) => {
+      for (const { toggle, read } of toggles) {
+        toggle.checked = read(current);
         toggle.disabled = false;
       }
     })

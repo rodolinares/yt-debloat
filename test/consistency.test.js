@@ -90,3 +90,11 @@ test('hide-home-shorts does not depend on the URL, which changes while the home 
   assert.ok(!selector.includes('data-ytdb-page'), selector);
   assert.ok(selector.includes('ytd-browse[page-subtype="home"]'), selector);
 });
+
+test('only card-reader.js knows the markup of video cards', () => {
+  const card = /ytd-|yt-lockup|ytm-|lockupViewModel|LockupViewModel|ContentMetadataViewModel|metadata-(line|item)|BadgeShape/;
+  const files = fs.readdirSync(path.join(root, 'src'), { recursive: true }).filter((file) => /\.(js|css|html)$/.test(file));
+  const withMarkup = files.filter((file) => card.test(read(path.join('src', file)))).sort();
+  // features.css may target sections of a page.
+  assert.deepEqual(withMarkup, ['core/card-reader.js', 'features/features.css']);
+});

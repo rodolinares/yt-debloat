@@ -11,7 +11,7 @@ A session is **complete** only when all its acceptance criteria are met and conf
 | 0. Planning | Complete |
 | 1. Test the assumptions | Complete |
 | 2. Core and first feature | Complete |
-| 3. Card reading | Not started |
+| 3. Card reading | Complete |
 | 4. Subscriptions | Not started |
 | 5. View filter in dry-run | Not started |
 | 6. Enable hiding | Not started |
@@ -155,3 +155,46 @@ The user confirmed the criteria and approved the commit and the merge on 2026-12
 - Home sections that are not Shorts were checked only with invented markup, because the user's home page had none.
 
 **For the next session:** the settings, page and script order details are in sections 3.3 to 3.5 of the plan and in the Session 3 prompt. Unhook is still needed off during checks.
+
+## Session 3: Card reading (2026-12-28) - complete
+
+**Completed:** view-count parser, card reader, card watcher, card pipeline without filters, dry-run labels with the parsed data, and the dry-run switch. Version 0.3.0, not signed. Nothing hides cards.
+
+**Files changed:** `extension/manifest.json`, `extension/src/core/{view-count,card-reader,card-watcher,card-pipeline,settings}.js`, `extension/src/core/core.css`, `extension/src/content/main.js`, `extension/src/options/*`, `test/{view-count,card-reader,card-watcher,card-pipeline,settings,manifest,consistency}.test.js`, `test/fixtures/load.js`, `package.json`, `package-lock.json`, `docs/PLAN.md`, `docs/PROGRESS.md`, `CLAUDE.md`.
+
+**Decisions and reasons:**
+- A card is a `video` only if it shows a duration, because the markup of premieres is unknown.
+- A lockup count is accepted only if the visible and the spoken forms agree.
+- The channel is searched by value in the card's own data, because the path of the video ID was never recorded. If the data and the link disagree, the channel is unknown.
+- Shorts, mixes and playlists have no count or channel, because no filter uses them.
+- `npm test` runs only `test/*.test.js`, so the fixture loader is not run as a test.
+
+**Verified findings (YouTube, Zen):**
+- Search draws the duration when the thumbnail nears the screen. Until then the card reads as `unknown`. Signed out, all 77 such cards in four searches became `video`.
+- No single-channel card lacked a channel ID, signed in or signed out.
+- Moving from one video to another did not reuse sidebar elements in the signed-out run. Reuse is proven only by the automated tests.
+- Reading cost, signed out: 709 reads in about 292 ms over a search, scrolling and a video page. The slowest batch took 9 ms.
+
+**Deviations from the plan:**
+- Section 5 did not list `settings.js`, `settings.test.js`, `manifest.test.js` and `consistency.test.js`. It is corrected.
+- Tests were written before the code one module at a time, not one case at a time.
+- At the user's request, the comparison of labels with cards was automated. A console script compared every visible card with its label while the user browsed in Zen, instead of the user comparing 15 by eye. The same checks ran signed out in a headless Firefox 151, from scripts outside the repository.
+
+**Test results:** `npm test`: 101 pass, 0 fail. `npm run lint`: 0 errors, 0 warnings.
+
+**Acceptance criteria:**
+- C1. Met. See the test results.
+- C2. Met. `test/card-watcher.test.js`.
+- C3. Met. `test/consistency.test.js`.
+- R1. Met. Zen, signed in, 0.3.0: 0 wrong counts, kinds or channels in 79 videos on home, 53 in search and 40 in the sidebar. Unknown: 12 cards in search had no recognized duration at some point, explained by the late drawing. A second search in Zen, looking only at cards already reached, had 0 unknown.
+- R2. Met, with premieres accepted as unverified. Livestream: met, 1 in Zen and 20 of 20 signed out. Video of a channel that is live: met, 3 in Zen and 22 signed out. Premiere: unverified, none found in Zen or in 30 signed-out searches. The user accepted this.
+- R3. Met. The user confirmed that the recorded browsing in Zen, with 0 problems, included scrolling, topic chips and moving between videos. Signed out: also 0 problems.
+- R4. Met. The user confirmed in Zen that every label disappears and every video stays. Signed out: labels went 55, 0, 55, and no card was hidden.
+
+The user confirmed the criteria and approved the commit and the merge on 2026-12-28.
+
+**Known problems:**
+- Premieres and upcoming videos are unverified.
+- In search, Session 6 would hide a card only when its duration is drawn, so results may jump while scrolling. It is in the Session 6 prompt.
+
+**For the next session:** use `YTDB.normalizeHandle` for subscriptions. The interfaces of the reader, watcher and pipeline are in section 3.5 of the plan.

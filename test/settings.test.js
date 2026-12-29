@@ -67,6 +67,23 @@ test('saving one feature keeps everything else that was stored', async () => {
   });
 });
 
+test('saving dryRun keeps the features, and saving a feature keeps dryRun', async () => {
+  const storage = fakeStorage(stored({ 'on-by-default': false, unknown: true }));
+  const settings = createSettings({ registry, storage });
+  await Promise.all([settings.setDryRun(false), settings.setEnabled('off-by-default', true)]);
+  assert.deepEqual(storage.data.settings, {
+    version: 1, features: { 'on-by-default': false, unknown: true, 'off-by-default': true }, dryRun: false,
+  });
+  await settings.setDryRun(true);
+  assert.equal((await settings.load()).dryRun, true);
+});
+
+test('dryRun accepts only true or false', async () => {
+  const storage = fakeStorage();
+  await assert.rejects(createSettings({ registry, storage }).setDryRun('no'), /boolean/);
+  assert.deepEqual(storage.data, {});
+});
+
 test('two saves in a row are both kept', async () => {
   const storage = fakeStorage();
   const settings = createSettings({ registry, storage });

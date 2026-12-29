@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "yt-debloat",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Personal extension that removes nuisances from YouTube.",
   "browser_specific_settings": {
     "gecko": {
@@ -24,7 +24,7 @@
   "content_scripts": [
     {
       "matches": ["https://www.youtube.com/*"],
-      "css": ["src/features/features.css"],
+      "css": ["src/features/features.css", "src/core/core.css"],
       "js": [
         "src/core/registry.js",
         "src/features/registry.js",
@@ -32,6 +32,10 @@
         "src/core/page.js",
         "src/core/css-flags.js",
         "src/core/behaviors.js",
+        "src/core/view-count.js",
+        "src/core/card-reader.js",
+        "src/core/card-watcher.js",
+        "src/core/card-pipeline.js",
         "src/content/main.js"
       ],
       "run_at": "document_start"

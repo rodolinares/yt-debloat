@@ -1,0 +1,17 @@
+/* Dry-run labels. The attribute is written by card-pipeline.js, so no selector here may name YouTube's cards. */
+
+[data-ytdb-label]::after {
+  content: attr(data-ytdb-label);
+  display: block;
+  box-sizing: border-box;
+  flex: 0 0 100%;
+  width: 100%;
+  margin: 4px 0;
+  padding: 4px 6px;
+  border-left: 3px solid #f5a623;
+  background: #1f1f1f;
+  color: #fff;
+  font: 12px/1.4 monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

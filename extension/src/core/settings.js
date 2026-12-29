@@ -27,19 +27,28 @@
 
     const load = async () => normalize(await readStored());
 
-    async function save(id, enabled) {
+    async function write(change) {
       const stored = await readStored();
       await storage.local.set({
-        [KEY]: { dryRun: true, ...stored, version: 1, features: { ...asObject(stored.features), [id]: enabled } },
+        [KEY]: { dryRun: true, ...stored, version: 1, features: asObject(stored.features), ...change(stored) },
       });
+    }
+
+    // Each save reads and writes the whole object, so they run one after another.
+    async function save(change) {
+      const saving = lastSave.then(() => write(change));
+      lastSave = saving.catch(() => {});
+      await saving;
     }
 
     async function setEnabled(id, enabled) {
       if (!registry.all().some((entry) => entry.id === id)) throw new Error(`"${id}" is an unknown feature`);
-      // Each save reads and writes the whole object, so they run one after another.
-      const saving = lastSave.then(() => save(id, enabled));
-      lastSave = saving.catch(() => {});
-      await saving;
+      await save((stored) => ({ features: { ...asObject(stored.features), [id]: enabled } }));
+    }
+
+    async function setDryRun(dryRun) {
+      if (typeof dryRun !== 'boolean') throw new Error('dryRun must be a boolean');
+      await save(() => ({ dryRun }));
     }
 
     // Calls back with the current settings and again after every change, made in any page or tab.
@@ -54,6 +63,6 @@
       if (!changed) callback(settings);
     }
 
-    return { load, setEnabled, watch };
+    return { load, setDryRun, setEnabled, watch };
   };
 })();

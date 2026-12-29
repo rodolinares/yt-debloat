@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
+const { JSDOM } = require('jsdom');
+const fixture = require('./fixtures/load.js');
 
 const root = path.join(__dirname, '..', 'extension');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
@@ -42,52 +43,71 @@ test('runs one content script, on www.youtube.com, at document_start', () => {
   }
 });
 
-// Runs the real scripts in manifest order, with only the browser replaced.
-function runContentScripts({ href, settings }) {
-  const attributes = {};
+// Runs the real scripts in manifest order, in a page without a browser around it.
+function runContentScripts({ html = '', href = 'https://www.youtube.com/', settings, before = () => {} }) {
   const listeners = [];
-  const events = new EventTarget();
-  const documentElement = {
-    setAttribute: (name, value) => { attributes[name] = value; },
-    toggleAttribute: (name, force) => { if (force) attributes[name] = ''; else delete attributes[name]; },
-  };
-  const document = Object.assign(new EventTarget(), { documentElement });
-  const context = vm.createContext({
-    addEventListener: events.addEventListener.bind(events),
-    browser: {
-      runtime: { getManifest: () => ({ version: '9.8.7' }) },
-      storage: {
-        local: { get: async () => (settings ? { settings } : {}) },
-        onChanged: { addListener: (listener) => listeners.push(listener) },
-      },
+  const { window } = new JSDOM(html, { url: href, runScripts: 'outside-only' });
+  window.browser = {
+    runtime: { getManifest: () => ({ version: '9.8.7' }) },
+    storage: {
+      local: { get: async () => (settings ? { settings } : {}) },
+      onChanged: { addListener: (listener) => listeners.push(listener) },
     },
-    console,
-    document,
-    localStorage: { getItem: () => null, setItem: () => {} },
-    location: { href },
-    URL,
-  });
-  context.window = context;
+  };
   for (const file of manifest.content_scripts[0].js) {
-    vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, { filename: file });
+    if (file === 'src/content/main.js') before(window.YTDB);
+    window.eval(fs.readFileSync(path.join(root, file), 'utf8'));
   }
-  const change = (newValue) => listeners.forEach((listener) => listener({ settings: { newValue } }, 'local'));
-  return { attributes, change };
+  return {
+    attributes: () => Object.fromEntries([...window.document.documentElement.attributes].map(({ name, value }) => [name, value])),
+    change: (newValue) => listeners.forEach((listener) => listener({ settings: { newValue } }, 'local')),
+    document: window.document,
+  };
 }
 
 const settled = () => new Promise((resolve) => { setImmediate(resolve); });
 const READY = { 'data-ytdb-loaded': '9.8.7', 'data-ytdb-page': 'home' };
 
 test('the content scripts set every attribute at once, before reading storage', () => {
-  const { attributes } = runContentScripts({ href: 'https://www.youtube.com/' });
-  assert.deepEqual(attributes, { ...READY, 'data-ytdb-hide-home-shorts': '' });
+  const { attributes } = runContentScripts({});
+  assert.deepEqual(attributes(), { ...READY, 'data-ytdb-hide-home-shorts': '' });
 });
 
 test('stored settings and later changes reach the page', async () => {
   const off = { version: 1, features: { 'hide-home-shorts': false } };
-  const { attributes, change } = runContentScripts({ href: 'https://www.youtube.com/', settings: off });
+  const { attributes, change } = runContentScripts({ settings: off });
   await settled();
-  assert.deepEqual(attributes, READY);
+  assert.deepEqual(attributes(), READY);
   change({ version: 1, features: { 'hide-home-shorts': true } });
-  assert.deepEqual(attributes, { ...READY, 'data-ytdb-hide-home-shorts': '' });
+  assert.deepEqual(attributes(), { ...READY, 'data-ytdb-hide-home-shorts': '' });
+});
+
+test('labels every card, updates the labels, and removes them when dry-run is turned off', async () => {
+  const { change, document } = runContentScripts({ html: fixture.html('watch') });
+  const labels = () => [...document.querySelectorAll('[data-ytdb-label]')].map((card) => card.dataset.ytdbLabel);
+  assert.deepEqual(labels(), [], 'nothing before the settings are read');
+  await settled();
+  assert.equal(labels().length, 4);
+  assert.match(labels()[1], /^video · watch-sidebar\n187 = 187 views\n/);
+  const count = document.querySelector('[aria-label="187 views"]');
+  count.setAttribute('aria-label', '188 views');
+  count.firstChild.data = '188';
+  await settled();
+  assert.match(labels()[1], /\n188 = 188 views\n/);
+  const elements = document.querySelectorAll('*').length;
+  change({ version: 1, features: {}, dryRun: false });
+  assert.deepEqual(labels(), []);
+  change({ version: 1, features: {}, dryRun: true });
+  assert.equal(labels().length, 4);
+  assert.equal(document.querySelectorAll('*').length, elements, 'no elements are added to the page');
+});
+
+test('card filters receive the card, and nothing internal as their context', async () => {
+  const calls = [];
+  runContentScripts({ html: fixture.html('watch'), before: (YTDB) => {
+    YTDB.registry = YTDB.createRegistry([{ id: 'fake', type: 'card-filter', name: 'F', description: 'F.', defaultEnabled: true }]);
+    YTDB.implementations = { fake: { evaluate: (card, context) => { calls.push([card.videoId, context]); return { action: 'keep', reason: 'x' }; } } };
+  } });
+  await settled();
+  assert.deepEqual(calls, [13, 14, 15, 16].map((number) => [`vid000000${number}`, undefined]));
 });
