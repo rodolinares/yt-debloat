@@ -10,7 +10,7 @@ A session is **complete** only when all its acceptance criteria are met and conf
 |---|---|
 | 0. Planning | Complete |
 | 1. Test the assumptions | Complete |
-| 2. Core and first feature | Not started |
+| 2. Core and first feature | Complete |
 | 3. Card reading | Not started |
 | 4. Subscriptions | Not started |
 | 5. View filter in dry-run | Not started |
@@ -110,3 +110,48 @@ The user confirmed the criteria and approved the plan changes, the commit and th
 - `npm audit` reports 13 vulnerabilities in the dependencies of `web-ext`, a development tool. None ship in the extension.
 
 **For the next session:** the Shorts selector and the installation method are in sections 2.1 and 4 of the plan. The permanent copy has the same ID as a temporary one, so check the running version with `data-ytdb-loaded`.
+
+## Session 2: Core and first feature (2026-12-28) - complete
+
+**Completed:** registry, settings, page detection, CSS flags with mirror, behavior runner, the generated options page (also the toolbar popup), and `hide-home-shorts`. Version 0.2.1 is signed and permanently installed.
+
+**Files changed:** `extension/manifest.json`, `extension/src/core/{registry,settings,page,css-flags,behaviors}.js`, `extension/src/features/{registry.js,features.css}`, `extension/src/content/main.js`, `extension/src/options/*`, `test/{registry,settings,page,css-flags,behaviors,consistency,manifest}.test.js`, `package.json`, `package-lock.json`, `docs/*`, `CLAUDE.md`.
+
+**Decisions and reasons:**
+- A missing or damaged mirror uses the registry defaults, so there is no flash on the first run. The user approved it. If the feature is off and YouTube's site data is cleared, the section is hidden for a moment until the settings are read.
+- Only the user's own choices are stored. Unknown IDs are ignored when reading but kept when saving.
+- `dryRun` is stored, as section 3.4 of the plan says, but has no switch until Session 3. The user approved it.
+- Behaviors start when YouTube finishes a navigation, once per URL. `data-ytdb-page` changes earlier, with the URL.
+- Page-limited CSS uses YouTube's page container instead of `data-ytdb-page`. See the bug below.
+
+**Verified findings (YouTube, Zen):**
+- The user's home page had 2 Shorts sections, both matched by the selector. It had no other `ytd-rich-section-renderer` at that time.
+- The URL has already changed when `yt-navigate-start` fires, but YouTube keeps the old page visible until about `yt-navigate-finish`: 0.9 s from home to search, measured signed out in headless Firefox 151.
+- In Zen, a temporary copy takes over from the permanent one with the same ID.
+
+**Bug found in R3 and fixed:** in 0.2.0, the Shorts section appeared on home for a moment after a search was submitted. The rule required `data-ytdb-page="home"`, which had already changed to `search`. In headless Firefox, an invented Shorts section was visible in 28 frames before the fix and in 0 after it. `test/consistency.test.js` has the regression test.
+
+**Deviations from the plan:**
+- The rule does not use `data-ytdb-page`, for the reason above. Section 3.3 of the plan is corrected.
+- `test/manifest.test.js`, `package.json` and `package-lock.json` also changed: the first tested the one-line `main.js`, and the others hold the version.
+- Tests were written before the code one module at a time, not one case at a time.
+- The extension was also run signed out in a headless Firefox 151 with a temporary profile, from scripts outside the repository.
+
+**Test results:** `npm test`: 44 pass, 0 fail. `npm run lint`: 0 errors, 0 warnings.
+
+**Acceptance criteria:**
+- C1. Met. See the test results.
+- C2. Met. One entry in `features/registry.js` and one rule in `features.css`. The consistency test requires exactly one rule.
+- C3. Met. A test checks that no feature ID, name or description is in the options files.
+- R1. Met with 0.2.0. Console: 2 Shorts sections, 2 hidden. No flash in 5 reloads.
+- R2. Met with 0.2.0. Shorts appeared and disappeared in the open tab without a reload. The popup and the options page look right.
+- R3. Met with 0.2.1, after the fix. The page was never reloaded, 2 of 2 sections were hidden after returning, and Shorts did not appear while leaving home. Search and channel pages still show Shorts. The Shorts player was checked with 0.2.0 only.
+- R4. Met with the signed 0.2.1. The user turned the feature off and confirmed that it stayed off after a reload and a Zen restart, and that turning it on again also survived a reload.
+
+The user confirmed the criteria and approved the commit and the merge on 2026-12-28.
+
+**Known problems:**
+- A new CSS feature is not in an existing mirror, so it may flash once, on the first page load after an update.
+- Home sections that are not Shorts were checked only with invented markup, because the user's home page had none.
+
+**For the next session:** the settings, page and script order details are in sections 3.3 to 3.5 of the plan and in the Session 3 prompt. Unhook is still needed off during checks.

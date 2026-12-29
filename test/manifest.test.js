@@ -42,16 +42,52 @@ test('runs one content script, on www.youtube.com, at document_start', () => {
   }
 });
 
-test('the content script writes the running version to data-ytdb-loaded', () => {
+// Runs the real scripts in manifest order, with only the browser replaced.
+function runContentScripts({ href, settings }) {
   const attributes = {};
+  const listeners = [];
+  const events = new EventTarget();
+  const documentElement = {
+    setAttribute: (name, value) => { attributes[name] = value; },
+    toggleAttribute: (name, force) => { if (force) attributes[name] = ''; else delete attributes[name]; },
+  };
+  const document = Object.assign(new EventTarget(), { documentElement });
   const context = vm.createContext({
-    browser: { runtime: { getManifest: () => ({ version: '9.8.7' }) } },
-    document: {
-      documentElement: { setAttribute: (name, value) => { attributes[name] = value; } },
+    addEventListener: events.addEventListener.bind(events),
+    browser: {
+      runtime: { getManifest: () => ({ version: '9.8.7' }) },
+      storage: {
+        local: { get: async () => (settings ? { settings } : {}) },
+        onChanged: { addListener: (listener) => listeners.push(listener) },
+      },
     },
+    console,
+    document,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    location: { href },
+    URL,
   });
-  for (const file of manifest.content_scripts?.[0].js ?? []) {
-    vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context);
+  context.window = context;
+  for (const file of manifest.content_scripts[0].js) {
+    vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, { filename: file });
   }
-  assert.deepEqual(attributes, { 'data-ytdb-loaded': '9.8.7' });
+  const change = (newValue) => listeners.forEach((listener) => listener({ settings: { newValue } }, 'local'));
+  return { attributes, change };
+}
+
+const settled = () => new Promise((resolve) => { setImmediate(resolve); });
+const READY = { 'data-ytdb-loaded': '9.8.7', 'data-ytdb-page': 'home' };
+
+test('the content scripts set every attribute at once, before reading storage', () => {
+  const { attributes } = runContentScripts({ href: 'https://www.youtube.com/' });
+  assert.deepEqual(attributes, { ...READY, 'data-ytdb-hide-home-shorts': '' });
+});
+
+test('stored settings and later changes reach the page', async () => {
+  const off = { version: 1, features: { 'hide-home-shorts': false } };
+  const { attributes, change } = runContentScripts({ href: 'https://www.youtube.com/', settings: off });
+  await settled();
+  assert.deepEqual(attributes, READY);
+  change({ version: 1, features: { 'hide-home-shorts': true } });
+  assert.deepEqual(attributes, { ...READY, 'data-ytdb-hide-home-shorts': '' });
 });

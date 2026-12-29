@@ -128,7 +128,7 @@ Every feature is an entry in `extension/src/features/registry.js`:
 
 | Type | To add one | Contract |
 |---|---|---|
-| `css` | One registry entry and one rule in `features.css` | The rule starts with `html[data-ytdb-<id>]`, plus `[data-ytdb-page="<page>"]` if limited to a page |
+| `css` | One registry entry and one rule in `features.css` | Every selector starts with `html[data-ytdb-<id>]`. To limit it to a page, use YouTube's own container, such as `ytd-browse[page-subtype="home"]`, not `data-ytdb-page` (section 3.5) |
 | `card-filter` | Entry, `src/features/<id>.js`, one manifest line | `YTDB.implementations[id] = { evaluate(card, context) }` returns `{ action: 'hide' \| 'keep', reason, needs?: 'channel' }`. Synchronous and pure |
 | `behavior` | Entry, `src/features/<id>.js`, one manifest line | `YTDB.implementations[id] = { start(page) }` runs on each navigation and may return a cleanup function |
 
@@ -138,11 +138,15 @@ A test checks that registry, CSS and manifest agree, so an incomplete feature fa
 
 `storage.local` key `settings`: `{ version: 1, features: { [id]: boolean }, dryRun: true }`. Missing IDs use `defaultEnabled`; unknown IDs are ignored.
 
-`features.css` is static and injected by the manifest at `document_start`. Extension storage is asynchronous, so reading it first could cause a flash. The enabled CSS feature IDs are therefore mirrored in YouTube's `localStorage` (key `ytdb-css-flags`), read synchronously at `document_start`, then corrected from `storage.local`. The mirror is only a cache and holds nothing but feature IDs.
+`features.css` is static and injected by the manifest at `document_start`. Extension storage is asynchronous, so reading it first could cause a flash. The enabled CSS feature IDs are therefore mirrored in YouTube's `localStorage` (key `ytdb-css-flags`), read synchronously at `document_start`, then corrected from `storage.local`. The mirror is only a cache and holds nothing but feature IDs. If it is missing or damaged, the registry defaults are used until the settings are read.
+
+Only choices made by the user are stored, so changing a `defaultEnabled` affects everyone who never touched that toggle. `YTDB.createSettings` offers `load`, `setEnabled` and `watch`, which reports the current settings and every later change from any tab. `dryRun` is stored, but its setter and switch arrive in Session 3.
 
 ### 3.5 Pages and cards
 
-`YTDB.page.current()` returns `home`, `search`, `watch`, `channel`, `playlist`, `history`, `subscriptions`, `shorts` or `other`, from the URL. It updates `data-ytdb-page` on YouTube navigation events.
+`YTDB.page.current()` returns `home`, `search`, `watch`, `channel`, `playlist`, `history`, `subscriptions`, `shorts` or `other`, from the URL. `data-ytdb-page` is updated as soon as the URL changes. `YTDB.page.onNavigate` callbacks run once per URL, when YouTube finishes the navigation (`yt-navigate-finish`).
+
+**The URL changes before the screen does.** When leaving home for a search, YouTube kept the home page visible for about 0.9 s after the URL had changed. A rule that depended on `data-ytdb-page` therefore showed the Shorts section during that time. Identify where an element belongs by its container.
 
 `YTDB.cardReader.read(element)` returns:
 
@@ -211,7 +215,7 @@ Zen is on Windows and the code is in WSL.
 
 WSL must be running. After a change, click **Reload** on the extension's card and reload the YouTube tab. Session 1 verified this, so there is no mirror on `C:`. To see which version is running, use `document.documentElement.getAttribute('data-ytdb-loaded')` in the console of a YouTube tab.
 
-The temporary and the permanent copy share one add-on ID. Session 1 never had both at once, so when loading a temporary copy, confirm the running version this way.
+The temporary and the permanent copy share one add-on ID. In Session 2 the temporary copy took over from the permanent one while loaded. Confirm the running version this way, and remove the temporary copy before a permanent install. Raise the version with `npm version <x.y.z> --no-git-tag-version`, which updates `package.json` and `package-lock.json`, and set the same one in `extension/manifest.json`.
 
 A temporary extension disappears when Zen closes, and its stored settings may go with it. Everyday use needs a permanent install.
 
@@ -571,15 +575,16 @@ Follow sections 2.1 and 3.5 of docs/PLAN.md. Section 2.1 lists facts measured on
 2. extension/src/core/card-reader.js: the only module that knows YouTube's video card markup. It finds card elements and returns videoId, viewCount, viewText, channelId, handle, channelName, surface (home, search, watch-sidebar, other) and kind (video, live, premiere, short, other, unknown). Anything uncertain is null or unknown. Also return severalChannels for collaborations. Read the channel from the card's own data through wrappedJSObject, only if that data contains the card's own video ID, and otherwise from the channel link; the watch sidebar has no channel link. Read counts only from the metadata line and kind only from badges and elements, never from titles or descriptions. A LIVE badge on the avatar does not make the video live. Search adds list=RD to links of ordinary videos, so recognize mixes by their element. On the home page the card is ytd-rich-item-renderer, which contains another component, so do not count it twice. Take the surface from the card's container, because YouTube keeps earlier pages in the document.
 3. extension/src/core/card-watcher.js: detects new cards and cards whose content changed, using a MutationObserver and a fingerprint per element. YouTube loads cards dynamically and may reuse their elements, so when the content changes, clear the old result immediately and evaluate again. Never mark a card as permanently processed. Discard asynchronous results whose fingerprint no longer matches. Ignore our own attribute changes.
 4. extension/src/core/card-pipeline.js: passes each card to the enabled card filters. There are none yet, so test it with a fake filter. It applies no hiding.
-5. Dry-run labels in extension/src/core/core.css, drawn with a pseudo-element from a data-ytdb-label attribute, without inserting nodes into the cards. Add a dry-run switch to the options page, on by default.
+5. Dry-run labels in extension/src/core/core.css, drawn with a pseudo-element from a data-ytdb-label attribute, without inserting nodes into the cards. Add a dry-run switch to the options page, on by default, and its setter to extension/src/core/settings.js.
 6. Add jsdom as a development dependency to test the reader and the watcher against the fixtures. jsdom has no wrappedJSObject, so make the access to the card's own data replaceable in tests. In Firefox, iterators of page objects such as URLSearchParams.keys() cannot be looped over in a content script, although jsdom allows it.
 If a fixture from Session 1 no longer matches the site, get new sanitized evidence from me before changing selectors. No premiere or upcoming video was found in Session 1: until I give you real markup, they must read as unknown.
+Core left by Session 2: YTDB.createSettings has load, watch and setEnabled, and dryRun is already stored (true by default) but has no setter or switch yet. YTDB.page.onNavigate runs callbacks when YouTube finishes a navigation. data-ytdb-page changes with the URL, up to a second before YouTube replaces the page on screen, so never use it to decide which page an element belongs to. New scripts go in the manifest before src/content/main.js, and test/manifest.test.js runs all of them with a fake browser that you may need to extend.
 
 EXCLUSIONS
 No subscriptions, oEmbed, hide or keep decisions, or code that hides cards.
 
 FILES EXPECTED
-extension/src/core/view-count.js, card-reader.js, card-watcher.js, card-pipeline.js and core.css, extension/src/content/main.js, extension/src/options/*, extension/manifest.json, package.json, package-lock.json (through npm only), test/view-count.test.js, test/card-reader.test.js, test/card-watcher.test.js, test/card-pipeline.test.js, test/fixtures/*, docs/*, CLAUDE.md.
+extension/src/core/view-count.js, card-reader.js, card-watcher.js, card-pipeline.js and core.css, extension/src/content/main.js, extension/src/options/*, extension/src/core/settings.js, extension/manifest.json, package.json, package-lock.json (through npm only), test/settings.test.js, test/manifest.test.js, test/view-count.test.js, test/card-reader.test.js, test/card-watcher.test.js, test/card-pipeline.test.js, test/fixtures/*, docs/*, CLAUDE.md.
 
 ACCEPTANCE CRITERIA
 You run:
@@ -635,12 +640,13 @@ Follow section 3.6 of docs/PLAN.md.
 4. extension/src/core/subs-store.js: storage separated by account, under a shortened hash of the account identifier (DATASYNC_ID, valid only when LOGGED_IN is true). A new list replaces the old one only if it is confirmed complete. Refresh when it is more than 24 hours old and a YouTube tab is open, with a lease so several tabs do not repeat the work. Trust a complete list for at most 7 days. Matching goes by channel ID, then handle, then name, with normalized handles.
 5. Options page: number of channels, source, date, last error, a manual refresh button, instructions for the scroll fallback, and a small check that tells me whether a given handle or name is in the list. If there is no open YouTube tab, explain that one is needed.
 "Confirmed complete" is defined in section 3.6 of docs/PLAN.md. Signed-out responses, an account change midway, unrecognized responses and errors never count as complete.
+The same options page is also the toolbar popup, so it must stay usable at that size. The settings module ignores storage keys other than its own. New scripts go in the manifest before src/content/main.js, and test/manifest.test.js runs all of them with a fake browser that you may need to extend.
 
 EXCLUSIONS
 No oEmbed, hide decisions, hiding or any other use of the list. Never store or display cookies, tokens, authorization values or the unhashed account identifier.
 
 FILES EXPECTED
-extension/src/core/subs-parse.js, subs-fetch.js, subs-scroll.js and subs-store.js, extension/src/content/main.js, extension/src/options/*, extension/manifest.json, test/subs-parse.test.js, test/subs-fetch.test.js, test/subs-scroll.test.js, test/subs-store.test.js, test/fixtures/* (with invented channels in the real structure), docs/*, CLAUDE.md.
+extension/src/core/subs-parse.js, subs-fetch.js, subs-scroll.js and subs-store.js, extension/src/content/main.js, extension/src/options/*, extension/manifest.json, test/manifest.test.js, test/subs-parse.test.js, test/subs-fetch.test.js, test/subs-scroll.test.js, test/subs-store.test.js, test/fixtures/* (with invented channels in the real structure), docs/*, CLAUDE.md.
 
 ACCEPTANCE CRITERIA
 You run:
@@ -697,14 +703,14 @@ Follow section 3.7 of docs/PLAN.md.
 2. extension/src/core/channel-lookup.js: for low-view cards whose channel is still unresolved, looks up the video through YouTube's oEmbed endpoint. Session 1 found that almost every card already carries its channel ID, and that oEmbed returns a handle, never an ID, or status 401 for some videos. Before writing this file, check the Session 3 findings: if no single-channel card lacks an ID, tell me and ask whether I still want the lookup. At most 2 requests at a time, with a timeout, backoff on 429, a cache by video ID and a temporary memory of failures. When a result arrives, the card is evaluated again only if its content has not changed.
 3. Labels that show the parsed data, the decision and the reason.
 4. extension/src/core/decision-log.js: while dry-run is on, keeps the latest 500 distinct decisions for low-view cards locally, with video ID, view text, parsed count, channel, surface, decision, reason and date. The options page can show a report that I can copy, and can clear it.
-5. Register the feature with its own toggle.
+5. Register the feature with its own toggle. Its ID is low-views, and the consistency test requires extension/src/features/low-views.js in the manifest, before src/content/main.js. It attaches itself to YTDB.implementations.
 6. A permanently installed dry-run build for the proving period, using the method proven in Session 1 (section 4 of docs/PLAN.md): a higher version and ./scripts/sign.sh. I run it in my own terminal, and you never read the credentials file.
 
 EXCLUSIONS
 No code that hides cards, no setting for the threshold, no other surfaces and no other features. Turning dry-run off in this version only removes the labels, and the options page must say that hiding is not available yet.
 
 FILES EXPECTED
-extension/src/features/low-views.js and registry.js, extension/src/core/channel-lookup.js, decision-log.js and card-pipeline.js, extension/src/content/main.js, extension/src/options/*, extension/manifest.json, test/low-views.test.js, test/channel-lookup.test.js, test/decision-log.test.js, test/card-pipeline.test.js, docs/*, CLAUDE.md.
+extension/src/features/low-views.js and registry.js, extension/src/core/channel-lookup.js, decision-log.js and card-pipeline.js, extension/src/content/main.js, extension/src/options/*, extension/manifest.json, package.json, package-lock.json (through npm only), test/manifest.test.js, test/low-views.test.js, test/channel-lookup.test.js, test/decision-log.test.js, test/card-pipeline.test.js, docs/*, CLAUDE.md.
 
 ACCEPTANCE CRITERIA
 You run:
@@ -831,12 +837,12 @@ Add exactly this one feature, isolated from the others and with its own toggle.
 SCOPE
 1. Restate the behavior in one or two sentences, including where it must not apply. Ask me only what would change the implementation.
 2. Choose the simplest type from section 3.3 of docs/PLAN.md and tell me why:
-   - CSS-only: one registry entry and one rule in features.css.
+   - CSS-only: one registry entry and one rule in features.css. Limit it to a page with YouTube's own page container, not with data-ytdb-page, which changes up to a second before the screen does.
    - Card filter: a registry entry, one file in extension/src/features/ and one manifest line. It receives a normalized card and returns hide or keep with a reason.
    - Behavior: a registry entry, one file in extension/src/features/ and one manifest line. It runs on page navigation and returns a cleanup function if needed.
    CSS-only features require Session 2 to be complete. Card filters and behaviors require Session 6. If the requirement is not met, stop and tell me.
 3. If it needs markup that is not already verified in the repository, get it from me: give me an exact console command that prints a small, sanitized piece of the page, and wait for the output.
-4. Agree the acceptance criteria with me before coding. At minimum: it works on the requested pages, it does not affect others, it survives navigation without a page reload, its toggle takes effect without reloading, and a CSS-only feature causes no flash.
+4. Agree the acceptance criteria with me before coding. At minimum: it works on the requested pages, it does not affect others, it survives navigation without a page reload, what it hides does not appear while leaving the page (for example, when submitting a search), its toggle takes effect without reloading, and a CSS-only feature causes no flash.
 5. Implement it, with automated tests for any logic. For a card filter, have me check its labels in dry-run on every affected page before it hides anything.
 6. If the feature needs a change in the core, explain why and get my approval first. Only card-reader.js may know video card markup.
 7. Mark the entry in docs/NUISANCES.md as done, or add it if it was missing.
@@ -846,7 +852,7 @@ EXCLUSIONS
 No other features, extra settings, new permissions or unrelated refactoring. If you notice another nuisance or improvement, mention it at the end without implementing it.
 
 FILES EXPECTED
-extension/src/features/registry.js, and either extension/src/features/features.css or a new file in extension/src/features/, extension/manifest.json, a test when there is logic, docs/PROGRESS.md, docs/NUISANCES.md, and docs/PLAN.md only if something learned affects it.
+extension/src/features/registry.js, and either extension/src/features/features.css or a new file in extension/src/features/, extension/manifest.json, package.json, package-lock.json (through npm only), a test when there is logic, docs/PROGRESS.md, docs/NUISANCES.md, and docs/PLAN.md only if something learned affects it.
 
 ACCEPTANCE CRITERIA
 You run:

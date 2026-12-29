@@ -1,0 +1,9 @@
+/* One rule per CSS-only feature. It must start with html[data-ytdb-<id>].
+   To limit a rule to a page, prefer YouTube's own page container. data-ytdb-page follows the URL, which
+   changes up to a second before YouTube replaces the page, so what the rule hides would appear on leaving. */
+
+html[data-ytdb-hide-home-shorts]
+  ytd-browse[page-subtype="home"]
+  ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]) {
+  display: none !important;
+}

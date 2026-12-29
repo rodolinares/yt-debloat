@@ -6,7 +6,7 @@ Status: `new`, `planned`, `done` or `discarded`.
 
 | Date | Page | Nuisance | Behavior I want | Status |
 |---|---|---|---|---|
-| 2026-12-28 | Home | The Shorts section | Hide the section | planned (Session 2) |
+| 2026-12-28 | Home | The Shorts section | Hide the section | done (Session 2) |
 | 2026-12-28 | Home, search, watch sidebar | Videos under 1,000 views from channels I am not subscribed to | Hide them | planned (Sessions 3 to 6) |
 
 ## Wrong decisions during dry-run
