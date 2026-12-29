@@ -1,0 +1,14 @@
+{
+  "name": "yt-debloat",
+  "version": "0.1.1",
+  "private": true,
+  "description": "Personal extension that removes nuisances from YouTube",
+  "scripts": {
+    "test": "node --test",
+    "lint": "web-ext lint --source-dir extension",
+    "package": "web-ext build --source-dir extension --artifacts-dir dist --overwrite-dest"
+  },
+  "devDependencies": {
+    "web-ext": "^10.10.0"
+  }
+}

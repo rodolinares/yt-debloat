@@ -22,22 +22,55 @@ Out of scope: any feature not in `docs/NUISANCES.md`, the official YouTube Data 
 
 Why that git flow: `main` always holds a confirmed, working extension, an interrupted session cannot damage it, and it satisfies the existing guard against direct commits on `main`. Pull requests would add ceremony without a second reviewer. A private remote is worth adding only as a backup.
 
-## 2. Assumptions to test
+## 2. Assumptions tested
 
-All four are tested in Session 1, before anything depends on them. "Known so far" was measured in Session 0, without a signed-in session.
+Session 1 tested all four in Zen (Gecko 162), signed in, on 2026-12-28. Sanitized fixtures are in `test/fixtures/`.
 
-| # | Assumption | Known so far | Still unverified | If it fails |
+| # | Assumption | Verdict | Evidence | Consequence |
 |---|---|---|---|---|
-| A1 | Continuation requests work with cookies alone | Nothing. Signed-out pages expose `INNERTUBE_CONTEXT`, `LOGGED_IN` and `DATASYNC_ID` in the page config | Everything signed in | Try variant B (below). If B fails too, use the scroll fallback |
-| A2 | Current YouTube selectors are known | Signed-out search JSON uses `videoRenderer` (with channel ID and handle) and `shortsLockupViewModel`. No DOM was inspected | Card markup on home, search and watch sidebar; the home Shorts section | Session 1 records the real markup. A surface that cannot be read is left out, and its cards stay visible |
-| A3 | oEmbed resolves channels reliably | 21 of 21 public videos returned a name and a handle URL. An invalid ID returned 400. It never returned a channel ID | Low-view videos, videos with embedding disabled, rate limits, requests made from the extension | Those cards stay visible. The probe also checks whether the channel is available in the card element's own data |
-| A4 | Zen accepts the installation method | The installed build has `MOZ_REQUIRE_SIGNING: false`, so the unsigned fallback should be possible. The preference defaults to `true`. Windows can see the project at `\\wsl.localhost\Ubuntu\...` | Loading from that path in `about:debugging`; signing; installing the signed file | Mirror to `C:` for development; unsigned install for permanent use |
+| A1 | Continuation requests work with cookies alone | **Failed. Variant B works** | Cookies alone: status 200, but signed out and 0 channels, in two runs. With variant B: 99 + 28 = 127 channels, end reached. `/feed/channels` scrolled to the end also shows 127 | Session 4 uses variant B |
+| A2 | Current YouTube selectors are known | **Confirmed, except premieres** | Probe reports from home (103 and 200 cards), search (70) and watch sidebar (60). No link was outside the known card elements | Section 2.1. No premiere was found on any surface |
+| A3 | oEmbed resolves channels reliably | **Confirmed** | 27 of 28 low-view videos gave a handle, all equal to the card's own channel link. The other returned 401. About 0.2 s each, no rate limit at one request per second | Fallback only, because cards nearly always carry the channel ID |
+| A4 | Zen accepts the installation method | **Confirmed: signed, unlisted** | Loads and reloads from `\\wsl.localhost`. `scripts/sign.sh` produced a signed `.xpi`, which was installed | No Windows mirror and no unsigned fallback |
 
-**Variant B for A1.** YouTube's own page adds an `Authorization: SAPISIDHASH` header, a hash computed locally from the `SAPISID` session cookie. If cookies alone fail, the probe tries this header before giving up on requests. It uses the same session, goes only to `www.youtube.com`, and is never stored, logged or shown. The order is therefore: cookies alone, cookies plus this header, scroll fallback.
+**Variant B.** The request carries `Authorization: SAPISIDHASH <time>_<SHA-1 of "time SAPISID origin">`, `X-Goog-AuthUser` (from `SESSION_INDEX`) and `X-Origin`. They were tested together, so it is not known whether all three are needed. The header is computed locally from the `SAPISID` cookie (or `__Secure-3PAPISID`), goes only to `www.youtube.com`, and is never stored, logged or shown.
 
-Other facts to verify in Session 1: whether a content script's `fetch` is accepted as same-origin or needs Firefox's `content.fetch`; whether Zen grants the YouTube host permission at install; whether `DATASYNC_ID` is a stable account identifier.
+**Subscription responses.** Verified structure, reduced in `test/fixtures/subscriptions.json`:
+- The page is requested with the content script's own `fetch`. `content.fetch` is not available. Configuration comes from `ytcfg.set({...})` and data from `ytInitialData`.
+- Channels: `channelRenderer`, inside `shelfRenderer.content.expandedShelfContentsRenderer.items[]`. ID in `channelId`, handle in `navigationEndpoint.browseEndpoint.canonicalBaseUrl`, name in `title.simpleText`. All 127 had the three values.
+- Next page: `continuationItemRenderer.continuationEndpoint.continuationCommand.token`. The last response has none.
+- Continuations: `POST /youtubei/v1/browse` with `{ context: INNERTUBE_CONTEXT, continuation }`. Channels arrive in `onResponseReceivedActions[].appendContinuationItemsAction.continuationItems[]`.
+- **A signed-out response also has status 200.** Check `logged_in` in `responseContext.serviceTrackingParams[].params[]`, not only the status.
+- Account: `DATASYNC_ID` was the same after a reload and equals `responseContext.mainAppWebResponseContext.datasyncId`. It also exists when signed out, so `LOGGED_IN` must be true.
+- On the page itself, each channel is a `ytd-channel-renderer`, and no visible `ytd-continuation-item-renderer` remains at the end.
 
-Measured in Session 0 and safe to rely on: YouTube shortens counts by rounding down (2,599,961 is shown as 2.5M), so "1K" always means at least 1,000. Short counts may appear without the word "views".
+Measured in Session 0 and still valid: YouTube shortens counts by rounding down (2,599,961 is shown as 2.5M), so "1K" always means at least 1,000.
+
+### 2.1 Verified card markup
+
+| | Home | Search | Watch sidebar |
+|---|---|---|---|
+| Container | `ytd-browse[page-subtype="home"]` | `ytd-search` | `ytd-watch-flexy #related` |
+| Video card | `ytd-rich-item-renderer`, containing `yt-lockup-view-model` | `ytd-video-renderer` | `yt-lockup-view-model` |
+| Short | `ytd-rich-item-renderer`, containing `ytm-shorts-lockup-view-model-v2` | `ytm-shorts-lockup-view-model-v2` | `yt-lockup-view-model` with a `/shorts/` link (seen signed out) |
+| Mix or playlist | `yt-lockup-view-model` with `yt-collection-thumbnail-view-model` | same | same |
+| View count | `.ytContentMetadataViewModelMetadataText`, with the full form in `aria-label` | first `.inline-metadata-item` in `#metadata-line`, no `aria-label` | same as home |
+| Channel link | `/@handle` or `/channel/ID` | `/@handle` or `/channel/ID` | none, only the name as text |
+| Own data | `rawProps.data()` of the card | `data` of the card | `rawProps.data()` of the card |
+| Livestream | `.ytBadgeShapeThumbnailLive`, "31 watching" | `ytd-thumbnail[is-live-video]`, `.ytBadgeShapeLive`, "9.5K watching" | `.ytBadgeShapeThumbnailLive`, "211 watching" (seen signed out) |
+
+Home Shorts section: `ytd-browse[page-subtype="home"] ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts])`. Home can have more than one, and also other `ytd-rich-section-renderer` elements that are not Shorts.
+
+Facts that affect the reader:
+- **View counts are often bare numbers**: `104`, `22M`, `0`. Others still say "views". In lockup cards the `aria-label` is "724 views" or "11 million views".
+- **Ages are short**: `43 min ago` (with a non-breaking space), `6h ago`, `1mo ago`, `Streamed 12h ago`. A search card may have a count and no age.
+- **A bare number elsewhere is not a count.** Titles and descriptions contain numbers, and also highlighted words such as "PREMIERE". Read only the metadata line and the badges.
+- **A LIVE badge on the avatar** (`.ytSpecAvatarShapeLiveBadge`) means that the channel is live, not the video.
+- **Search adds `list=RD...` to links of ordinary videos.** A mix is recognized by its element, not its link.
+- **Collaborations** show `yt-avatar-stack-view-model` and several names, without channel link or ID on home. In search and the sidebar, a few cards hold several channel IDs, probably for the same reason.
+- **The card's own data** is reached through `wrappedJSObject`. The paths are in `test/fixtures/card-data.json`. 250 of 259 regular and low-view cards on home had exactly one channel ID, and the other 9 had none. In search, 34 of 35 had exactly one. In the sidebar, 57 of 59. Sometimes the ID is there without a handle.
+- **Pages stay in the document** when hidden, so the surface comes from the container.
+- **Premieres and upcoming videos are unverified.** They must read as `unknown`, and stay visible, until real markup is seen.
 
 ## 3. Architecture
 
@@ -45,8 +78,9 @@ Measured in Session 0 and safe to rely on: YouTube shortens counts by rounding d
 
 - Manifest V3, plain JavaScript, no build step. Firefox does not support static `import` in manifest content scripts, so files are classic scripts, listed in order in the manifest, that attach to one global: `globalThis.YTDB`.
 - The same files load in Node for tests with `require()`. Runner: `node --test`. Development-only dependencies: `web-ext` (lint, package, sign) and, from Session 3, `jsdom`. Nothing from npm ships in the extension.
-- Permissions: `storage`, and host permission `https://www.youtube.com/*`. Any addition needs a recorded reason and my approval.
+- Permissions: `storage`, and host permission `https://www.youtube.com/*`. Any addition needs a recorded reason and my approval. Zen lists the host permission as optional but grants it on install.
 - All YouTube requests run in the content script of a YouTube tab, so they use that tab's cookies (Zen workspaces can use separate containers). No background script unless a session proves one is needed.
+- Content scripts see page objects through Firefox's wrappers. Iterators such as `URLSearchParams.keys()` cannot be looped over there, although they work in Node and jsdom.
 - Prefix for every attribute written to the page: `data-ytdb-`.
 - Nothing leaves the browser except requests to `www.youtube.com`. No telemetry.
 
@@ -62,7 +96,7 @@ Measured in Session 0 and safe to rely on: YouTube shortens counts by rounding d
 | `extension/src/core/behaviors.js` | Starts and cleans up behaviors on navigation | 2 |
 | `extension/src/features/registry.js` | The list of feature entries | 2 |
 | `extension/src/features/features.css` | One rule per CSS-only feature | 2 |
-| `extension/src/content/main.js` | Connects everything on the page | 2 |
+| `extension/src/content/main.js` | Connects everything on the page. Session 1 left a minimal version that writes the running version to `data-ytdb-loaded` | 1, then 2 |
 | `extension/src/options/options.html`, `.js`, `.css` | Options generated from the registry | 2 |
 | `extension/src/core/view-count.js` | Text to number, or `null` | 3 |
 | `extension/src/core/card-reader.js` | **The only module that knows video card markup** | 3 |
@@ -77,7 +111,7 @@ Measured in Session 0 and safe to rely on: YouTube shortens counts by rounding d
 | `extension/src/core/decision-log.js` | Dry-run evidence and report | 5 |
 | `extension/src/features/low-views.js` | The hide decision, a pure function | 5 |
 | `probe/` | Throwaway diagnostic extension, never shipped | 1 |
-| `scripts/` | Packaging and signing; Windows mirror if needed | 1 |
+| `scripts/` | Signing | 1 |
 | `test/` | Automated tests and sanitized fixtures | 1+ |
 
 ### 3.3 Feature contract
@@ -116,10 +150,13 @@ A test checks that registry, CSS and manifest agree, so an incomplete feature fa
 { videoId, viewCount,            // viewCount: integer, or null if not read with certainty
   viewText, channelId, handle, channelName,   // null when absent
   surface,                       // 'home' | 'search' | 'watch-sidebar' | 'other'
+  severalChannels,               // true for collaborations, or when the data holds several channel IDs
   kind }                         // 'video' | 'live' | 'premiere' | 'short' | 'other' | 'unknown'
 ```
 
 `kind` and `viewText` are added to the requested outputs: the first keeps livestreams and premieres visible, the second makes labels checkable. `surface` comes from the card's container, because YouTube keeps earlier pages in the document. Uncertain values are `null` or `unknown`, never guessed. Handles are normalized: decoded, NFC, lowercase, without `@`.
+
+The channel comes first from the card's own data (section 2.1) and then from the channel link. The data is used only if it also contains the card's own video ID, so a reused element cannot supply the previous card's channel. If the data cannot be read, the link is still used.
 
 The watcher uses a `MutationObserver` for added nodes, changed text and changed links. It keeps each card's last fingerprint (all card fields) in a `WeakMap`. When the fingerprint changes, the old result is cleared at once and the card is evaluated again. Asynchronous results apply only if the fingerprint still matches. No card is permanently marked as processed.
 
@@ -150,14 +187,17 @@ Dry-run labels are drawn with a CSS pseudo-element from a `data-ytdb-label` attr
 | 2 | `surface` is not home, search or watch-sidebar | keep | `surface-excluded` |
 | 3 | `viewCount` is `null` | keep | `views-unread` |
 | 4 | `viewCount` >= 1000 | keep | `enough-views` |
-| 5 | List missing, incomplete, untrusted or for another account | keep | `subscriptions-unconfirmed` |
-| 6 | Channel ID, then handle, then name matches a subscription | keep | `subscribed` |
-| 7 | Neither channel ID nor handle is known | keep, `needs: 'channel'` | `channel-unresolved` |
-| 8 | Otherwise | hide | `low-views-not-subscribed` |
+| 5 | `severalChannels` | keep | `several-channels` |
+| 6 | List missing, incomplete, untrusted or for another account | keep | `subscriptions-unconfirmed` |
+| 7 | Channel ID, then handle, then name matches a subscription | keep | `subscribed` |
+| 8 | Neither channel ID nor handle is known | keep, `needs: 'channel'` | `channel-unresolved` |
+| 9 | Otherwise | hide | `low-views-not-subscribed` |
 
-A name can prove a subscription but cannot disprove one, because names are not unique and can change. A card with only a non-matching name is therefore unresolved and goes to oEmbed. If the lookup fails, row 7 keeps it visible.
+A name can prove a subscription but cannot disprove one, because names are not unique and can change. A card with only a non-matching name is therefore unresolved and goes to oEmbed. If the lookup fails, row 8 keeps it visible.
 
-oEmbed lookups run only for row 7: at most 2 at a time, with a timeout, backoff on 429, a cache by video ID, and a temporary memory of failures.
+Row 5 exists because a collaboration may include a channel I subscribe to while the card or oEmbed identifies only another one.
+
+oEmbed lookups run only for row 8, which Session 1 found to be rare: at most 2 at a time, with a timeout, backoff on 429, a cache by video ID, and a temporary memory of failures.
 
 ## 4. Running it in Zen
 
@@ -169,11 +209,13 @@ Zen is on Windows and the code is in WSL.
 \\wsl.localhost\Ubuntu\home\rodo\repos\yt-debloat\extension\manifest.json
 ```
 
-WSL must be running. After a change, click **Reload** on the extension's card and reload the YouTube tab. Session 1 tests this first. If Zen cannot load or reload from that path, Session 1 adds `scripts/sync-windows.sh`, which mirrors `extension/` to a dedicated folder on `C:`, and that copy is loaded instead.
+WSL must be running. After a change, click **Reload** on the extension's card and reload the YouTube tab. Session 1 verified this, so there is no mirror on `C:`. To see which version is running, use `document.documentElement.getAttribute('data-ytdb-loaded')` in the console of a YouTube tab.
+
+The temporary and the permanent copy share one add-on ID. Session 1 never had both at once, so when loading a temporary copy, confirm the running version this way.
 
 A temporary extension disappears when Zen closes, and its stored settings may go with it. Everyday use needs a permanent install.
 
-**Permanent.** Preferred: unlisted signing through addons.mozilla.org. `scripts/sign.sh` runs `web-ext sign --channel=unlisted`, and the signed `.xpi` is copied to Windows and opened in Zen. The manifest has a fixed add-on ID and `data_collection_permissions: { "required": ["none"] }`. Every signed upload needs a new version number. Fallback: set `xpinstall.signatures.required` to `false` in `about:config` and install the unsigned package. This lowers protection for the whole Zen profile.
+**Permanent.** Verified in Session 1: increase the version in `extension/manifest.json` and `package.json`, run `./scripts/sign.sh` in my own terminal, and install the `.xpi` from `web-ext-artifacts/` with `about:addons`, gear icon, **Install Add-on From File...**. The script uses the unlisted channel, so nothing is published. Every signed upload needs a new version number. The unsigned fallback (`xpinstall.signatures.required` set to `false`) was not needed or tested, and would lower protection for the whole profile.
 
 **Credentials.** They live in `~/.config/yt-debloat/amo.env`, outside the repository, readable only by me. I create that file and run the signing script in my own terminal. Claude never reads the file, asks for its contents, or writes them anywhere.
 
@@ -253,11 +295,11 @@ In the criteria below, **C** checks are run by Claude and **R** checks are perfo
 **Files.** The Session 3 rows of section 3.2, `extension/src/content/main.js`, `extension/src/options/*`, `extension/manifest.json`, `package.json`, `package-lock.json`, `test/view-count.test.js`, `test/card-reader.test.js`, `test/card-watcher.test.js`, `test/card-pipeline.test.js`, `test/fixtures/*`, `docs/*`, `CLAUDE.md`.
 
 **Acceptance.**
-- C1. Tests and lint pass. Parser cases include `No views`, `1 view`, `999 views`, `1K views`, `1.2K views`, `1,234 views`, `2.5M views`, `12 watching`, `5 waiting`, `Premieres ...`, empty text and other languages.
+- C1. Tests and lint pass. Parser cases include bare counts (`0`, `104`, `9.9K`, `22M`), spoken counts (`724 views`, `11 million views`), `No views`, `1 view`, `999 views`, `1K views`, `1.2K views`, `1,234 views`, `2.5M views`, `12 watching`, `5 waiting`, `Premieres ...`, empty text and other languages.
 - C2. A reused card element with new content is read again, and a late asynchronous result for old content is discarded.
 - C3. No file other than `card-reader.js` contains video card selectors, except `features.css`, whose rules may target page sections.
 - R1. On each of home, search and watch sidebar, 15 consecutive labels match what the card shows. No wrong number is accepted; `unknown` is allowed and recorded.
-- R2. At least one livestream and one premiere, if available, have the right `kind`.
+- R2. At least one livestream and one premiere, if available, have the right `kind`. A video whose channel is live is still a `video`.
 - R3. Labels stay correct after scrolling, changing the home topic chips, and moving between videos.
 - R4. Turning dry-run off removes every label, and nothing is hidden at any time.
 
@@ -297,7 +339,7 @@ In the criteria below, **C** checks are run by Claude and **R** checks are perfo
 **Files.** The Session 5 rows of section 3.2, `extension/src/core/card-pipeline.js`, `extension/src/features/registry.js`, `extension/src/content/main.js`, `extension/src/options/*`, `extension/manifest.json`, `test/low-views.test.js`, `test/channel-lookup.test.js`, `test/decision-log.test.js`, `test/card-pipeline.test.js`, `docs/*`, `CLAUDE.md`.
 
 **Acceptance.**
-- C1. Tests and lint pass. Every row of the table in section 3.7 has a test, including 999 and 1,000 views.
+- C1. Tests and lint pass. Every row of the table in section 3.7 has a test, including 999 and 1,000 views and collaborations.
 - C2. No code path hides a card.
 - C3. Lookups are limited, cached, and never made for cards that do not need them.
 - R1. On each surface, 15 consecutive labels have the correct decision.
@@ -337,10 +379,11 @@ One feature per session, from `docs/NUISANCES.md`. CSS-only features can be adde
 | Risk | Effect | Response |
 |---|---|---|
 | YouTube changes its markup or internal responses | Features stop working | Markup is in one module, unknown always means visible, and labels show what broke |
-| Cookies alone are not enough for continuations | Extra header or manual scrolling | Tested in Session 1, with two alternatives |
+| YouTube changes the authorization header (variant B) | The list cannot be refreshed | Scroll fallback; an old list is trusted for 7 days, then nothing is hidden |
+| The card's own data stops being readable | The sidebar shows no channel, so more lookups | Channel link and oEmbed; otherwise the card stays visible |
 | oEmbed is limited or refuses some videos | Some low-view videos stay visible | Limited queue and cache; accepted by design |
 | Subscribing to a small channel between refreshes | Its videos could be hidden for up to a day | Manual refresh; documented limitation |
-| Signing is rejected or delayed | No signed install | Unsigned fallback, tested in Session 1 if needed |
+| Signing is rejected or delayed | No signed install | Signing worked in Session 1. Unsigned fallback, untested |
 | Private data in reports or fixtures | Exposure in git | Probe removes it at the source, and each session checks the diff |
 
 ## 7. Requirement coverage
@@ -443,7 +486,7 @@ You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaS
 BEFORE DOING ANYTHING ELSE
 1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
 2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
-3. Confirm that every Session 1 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. In particular, find the verified installation method and the verified selector for the Shorts section on the home page.
+3. Confirm that every Session 1 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. In particular, find the verified installation method (section 4 of docs/PLAN.md) and the verified selector for the Shorts section on the home page (section 2.1).
 4. Compare the documents with the code and report every mismatch to me before proceeding. If Session 1 is not complete, or a mismatch affects this work, stop and ask me how to continue.
 5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this session, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
 6. If there is nothing to resume, create, from main, the branch session-2-core.
@@ -467,14 +510,14 @@ Follow sections 3.1 to 3.5 of docs/PLAN.md.
 4. extension/src/core/css-flags.js and extension/src/features/features.css: a static stylesheet injected by the manifest at document_start, switched by data-ytdb-<id> attributes on the html element. Because extension storage is asynchronous, mirror the enabled CSS feature IDs in the page's localStorage, read them synchronously at document_start, and then correct them from storage.local.
 5. extension/src/core/behaviors.js: starts behaviors on each navigation and runs their cleanup. Test it with a fake behavior. Do not ship one.
 6. extension/src/options/: a page generated entirely from the registry, with one toggle per feature, used both as the options page and as the toolbar popup.
-7. The feature hide-home-shorts, using the selector verified in Session 1, limited to the home page and enabled by default.
+7. The feature hide-home-shorts, using the selector verified in Session 1 and recorded in section 2.1 of docs/PLAN.md, limited to the home page and enabled by default. The home page can contain several Shorts sections, and other sections of the same element type that must stay visible. test/fixtures/cards-home.html contains one Shorts section.
 8. A consistency test: every CSS feature has a rule and every rule has a feature, every card filter or behavior has an implementation listed in the manifest, and every script in the manifest exists.
 
 EXCLUSIONS
 No card reading, view counts, subscriptions, oEmbed or any feature other than hide-home-shorts. Do not hide Shorts anywhere except in the home page section.
 
 FILES EXPECTED
-extension/manifest.json, extension/src/core/registry.js, settings.js, page.js, css-flags.js and behaviors.js, extension/src/features/registry.js and features.css, extension/src/content/main.js, extension/src/options/options.html, options.js and options.css, test/registry.test.js, test/settings.test.js, test/page.test.js, test/css-flags.test.js, test/behaviors.test.js, test/consistency.test.js, docs/*, CLAUDE.md.
+extension/manifest.json, extension/src/core/registry.js, settings.js, page.js, css-flags.js and behaviors.js, extension/src/features/registry.js and features.css, extension/src/content/main.js (keep data-ytdb-loaded, which shows the running version), extension/src/options/options.html, options.js and options.css, test/registry.test.js, test/settings.test.js, test/page.test.js, test/css-flags.test.js, test/behaviors.test.js, test/consistency.test.js, docs/*, CLAUDE.md.
 
 ACCEPTANCE CRITERIA
 You run:
@@ -485,7 +528,7 @@ I perform in Zen:
 R1. The Shorts section is gone from the home page, with no visible flash over 5 reloads.
 R2. Turning the toggle off and on takes effect in an open YouTube tab without reloading it.
 R3. It still works after going from home to a video and back without a page reload, and Shorts elsewhere are unaffected.
-R4. The setting survives a tab reload, and a Zen restart when permanently installed. Guide me through a new permanent install with the method proven in Session 1. I run any signing in my own terminal, and you never read the credentials file.
+R4. The setting survives a tab reload, and a Zen restart when permanently installed. Guide me through a new permanent install with the method proven in Session 1: a higher version, ./scripts/sign.sh in my own terminal, and the .xpi installed from about:addons. You never read the credentials file.
 
 FINISHING
 1. Run npm test and npm run lint, and show me the commands and their results.
@@ -506,7 +549,7 @@ You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaS
 BEFORE DOING ANYTHING ELSE
 1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
 2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
-3. Confirm that every Session 2 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. Also locate the card fixtures and verified selectors recorded in Session 1.
+3. Confirm that every Session 2 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. Also locate the card fixtures in test/fixtures/ (cards-home.html, cards-search.html, cards-watch.html, card-data.json) and the verified markup in section 2.1 of docs/PLAN.md.
 4. Compare the documents with the code and report every mismatch to me before proceeding. If Session 2 is not complete, or a mismatch affects this work, stop and ask me how to continue.
 5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this session, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
 6. If there is nothing to resume, create, from main, the branch session-3-cards.
@@ -523,14 +566,14 @@ GOAL
 Read every video card correctly on the home page, in search results and in the watch-page sidebar, and show the parsed data as a label on each card. Nothing is hidden.
 
 SCOPE
-Follow section 3.5 of docs/PLAN.md.
-1. extension/src/core/view-count.js: converts English view text to an integer, or null when it is not certain. Watching and waiting counts are not view counts.
-2. extension/src/core/card-reader.js: the only module that knows YouTube's video card markup. It finds card elements and returns videoId, viewCount, viewText, channelId, handle, channelName, surface (home, search, watch-sidebar, other) and kind (video, live, premiere, short, other, unknown). Anything uncertain is null or unknown. Take the surface from the card's container, because YouTube keeps earlier pages in the document.
+Follow sections 2.1 and 3.5 of docs/PLAN.md. Section 2.1 lists facts measured on the real site that the reader must respect.
+1. extension/src/core/view-count.js: converts English view text to an integer, or null when it is not certain. YouTube often shows bare numbers ("104", "22M") and, in some cards, spoken labels ("11 million views"). Watching and waiting counts are not view counts.
+2. extension/src/core/card-reader.js: the only module that knows YouTube's video card markup. It finds card elements and returns videoId, viewCount, viewText, channelId, handle, channelName, surface (home, search, watch-sidebar, other) and kind (video, live, premiere, short, other, unknown). Anything uncertain is null or unknown. Also return severalChannels for collaborations. Read the channel from the card's own data through wrappedJSObject, only if that data contains the card's own video ID, and otherwise from the channel link; the watch sidebar has no channel link. Read counts only from the metadata line and kind only from badges and elements, never from titles or descriptions. A LIVE badge on the avatar does not make the video live. Search adds list=RD to links of ordinary videos, so recognize mixes by their element. On the home page the card is ytd-rich-item-renderer, which contains another component, so do not count it twice. Take the surface from the card's container, because YouTube keeps earlier pages in the document.
 3. extension/src/core/card-watcher.js: detects new cards and cards whose content changed, using a MutationObserver and a fingerprint per element. YouTube loads cards dynamically and may reuse their elements, so when the content changes, clear the old result immediately and evaluate again. Never mark a card as permanently processed. Discard asynchronous results whose fingerprint no longer matches. Ignore our own attribute changes.
 4. extension/src/core/card-pipeline.js: passes each card to the enabled card filters. There are none yet, so test it with a fake filter. It applies no hiding.
 5. Dry-run labels in extension/src/core/core.css, drawn with a pseudo-element from a data-ytdb-label attribute, without inserting nodes into the cards. Add a dry-run switch to the options page, on by default.
-6. Add jsdom as a development dependency to test the reader and the watcher against the fixtures.
-If a fixture from Session 1 no longer matches the site, get new sanitized evidence from me before changing selectors.
+6. Add jsdom as a development dependency to test the reader and the watcher against the fixtures. jsdom has no wrappedJSObject, so make the access to the card's own data replaceable in tests. In Firefox, iterators of page objects such as URLSearchParams.keys() cannot be looped over in a content script, although jsdom allows it.
+If a fixture from Session 1 no longer matches the site, get new sanitized evidence from me before changing selectors. No premiere or upcoming video was found in Session 1: until I give you real markup, they must read as unknown.
 
 EXCLUSIONS
 No subscriptions, oEmbed, hide or keep decisions, or code that hides cards.
@@ -540,12 +583,12 @@ extension/src/core/view-count.js, card-reader.js, card-watcher.js, card-pipeline
 
 ACCEPTANCE CRITERIA
 You run:
-C1. npm test and npm run lint pass. Parser cases include "No views", "1 view", "999 views", "1K views", "1.2K views", "1,234 views", "2.5M views", "12 watching", "5 waiting", "Premieres ...", empty text and text in another language.
+C1. npm test and npm run lint pass. Parser cases include "0", "104", "9.9K", "22M", "724 views", "11 million views", "No views", "1 view", "999 views", "1K views", "1.2K views", "1,234 views", "2.5M views", "12 watching", "5 waiting", "Premieres ...", empty text and text in another language.
 C2. Tests prove that a reused card element with new content is read again, and that a late asynchronous result for old content is discarded.
 C3. No file other than card-reader.js contains video card selectors, except features.css, whose rules may target page sections.
 I perform in Zen:
 R1. On each of the three surfaces, 15 consecutive labels match what the card shows. No wrong number is accepted. Unknown values are allowed and must be recorded.
-R2. At least one livestream and one premiere have the right kind. If I cannot find one, record that as unverified and ask me whether I accept it.
+R2. At least one livestream and one premiere have the right kind, and a normal video from a channel that is live now is read as a video. If I cannot find one, record that as unverified and ask me whether I accept it.
 R3. Labels stay correct after scrolling, changing the topic chips on the home page, and moving between videos.
 R4. Turning dry-run off removes every label, and no card is hidden at any time.
 
@@ -568,7 +611,7 @@ You are working on yt-debloat, my personal Manifest V3 WebExtension (plain JavaS
 BEFORE DOING ANYTHING ELSE
 1. Read CLAUDE.md, docs/PLAN.md, docs/PROGRESS.md and docs/NUISANCES.md in full.
 2. Review the git history (git status, git branch, git log --oneline --all) and the current code.
-3. Confirm that every Session 3 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. Also find the Session 1 verdict on continuation requests, the verified response shapes and the verified account identifier.
+3. Confirm that every Session 3 acceptance criterion is recorded as met in docs/PROGRESS.md with evidence, that its branch is merged into main, and that npm test and npm run lint pass now. Also find, in section 2 of docs/PLAN.md, the Session 1 verdict on continuation requests, the verified response shapes and the verified account identifier, and the fixture test/fixtures/subscriptions.json.
 4. Compare the documents with the code and report every mismatch to me before proceeding. If Session 3 is not complete, or a mismatch affects this work, stop and ask me how to continue.
 5. An interrupted session leaves its record on its own unmerged branch, not on main. If git branch --no-merged main shows a branch, read docs/PROGRESS.md on that branch too. If it belongs to this session, switch to it and resume from the recorded point. If it belongs to other work, stop and ask me.
 6. If there is nothing to resume, create, from main, the branch session-4-subscriptions.
@@ -587,9 +630,9 @@ Keep a local list of the channels I subscribe to that is either confirmed comple
 SCOPE
 Follow section 3.6 of docs/PLAN.md.
 1. extension/src/core/subs-parse.js: extracts channels (ID, handle, name) and continuation tokens from ytInitialData and from continuation responses, and reports unrecognized responses instead of ignoring them.
-2. extension/src/core/subs-fetch.js: requests youtube.com/feed/channels with my existing session cookies and follows continuation tokens through the internal browse endpoint until none remain, using the method proven in Session 1. It has timeouts, a page limit, a pause between requests and protection against repeated tokens. If Session 1 proved that requests cannot work, omit this file and make the scroll fallback the only source.
-3. extension/src/core/subs-scroll.js: the fallback. While I scroll /feed/channels to the end, the extension collects the channels and shows progress. The list is complete only when the end is reached and no loading element remains.
-4. extension/src/core/subs-store.js: storage separated by account, under a shortened hash of the account identifier. A new list replaces the old one only if it is confirmed complete. Refresh when it is more than 24 hours old and a YouTube tab is open, with a lease so several tabs do not repeat the work. Trust a complete list for at most 7 days. Matching goes by channel ID, then handle, then name, with normalized handles.
+2. extension/src/core/subs-fetch.js: requests youtube.com/feed/channels with my existing session cookies and follows continuation tokens through the internal browse endpoint until none remain. Session 1 proved that cookies alone return a signed-out response with status 200, and that variant B in section 2 of docs/PLAN.md works: the SAPISIDHASH authorization header, computed locally, sent only to www.youtube.com, and never stored, logged or shown. Use the content script's own fetch, and check the logged_in value of every response, not only its status. It has timeouts, a page limit, a pause between requests and protection against repeated tokens.
+3. extension/src/core/subs-scroll.js: the fallback. While I scroll /feed/channels to the end, the extension collects the channels and shows progress. The list is complete only when the end is reached and no loading element remains. Channels are ytd-channel-renderer elements, and the loading element is ytd-continuation-item-renderer.
+4. extension/src/core/subs-store.js: storage separated by account, under a shortened hash of the account identifier (DATASYNC_ID, valid only when LOGGED_IN is true). A new list replaces the old one only if it is confirmed complete. Refresh when it is more than 24 hours old and a YouTube tab is open, with a lease so several tabs do not repeat the work. Trust a complete list for at most 7 days. Matching goes by channel ID, then handle, then name, with normalized handles.
 5. Options page: number of channels, source, date, last error, a manual refresh button, instructions for the scroll fallback, and a small check that tells me whether a given handle or name is in the list. If there is no open YouTube tab, explain that one is needed.
 "Confirmed complete" is defined in section 3.6 of docs/PLAN.md. Signed-out responses, an account change midway, unrecognized responses and errors never count as complete.
 
@@ -650,12 +693,12 @@ The rule: hide a video with fewer than 1,000 views only when it comes from a cha
 
 SCOPE
 Follow section 3.7 of docs/PLAN.md.
-1. extension/src/features/low-views.js: a pure function that applies the decision table in order. It returns hide only when the view count was read and is below 1,000, the subscription list is confirmed complete for the current account, the channel is resolved by ID or handle, and it does not match any subscription by ID, handle or name. In every other case it returns keep with a reason. Livestreams, premieres and Shorts are always kept. It applies only to the home page, search results and the watch-page sidebar, not to channel pages, playlists or history. A matching name proves a subscription, but a name that does not match leaves the channel unresolved.
-2. extension/src/core/channel-lookup.js: for low-view cards whose channel is still unresolved, looks up the video through YouTube's oEmbed endpoint. At most 2 requests at a time, with a timeout, backoff on 429, a cache by video ID and a temporary memory of failures. When a result arrives, the card is evaluated again only if its content has not changed.
+1. extension/src/features/low-views.js: a pure function that applies the decision table in order. It returns hide only when the view count was read and is below 1,000, the subscription list is confirmed complete for the current account, the card credits a single channel, that channel is resolved by ID or handle, and it does not match any subscription by ID, handle or name. Collaborations are always kept, because one of their channels may be a subscription that the card or oEmbed does not identify. In every other case it returns keep with a reason. Livestreams, premieres and Shorts are always kept. It applies only to the home page, search results and the watch-page sidebar, not to channel pages, playlists or history. A matching name proves a subscription, but a name that does not match leaves the channel unresolved.
+2. extension/src/core/channel-lookup.js: for low-view cards whose channel is still unresolved, looks up the video through YouTube's oEmbed endpoint. Session 1 found that almost every card already carries its channel ID, and that oEmbed returns a handle, never an ID, or status 401 for some videos. Before writing this file, check the Session 3 findings: if no single-channel card lacks an ID, tell me and ask whether I still want the lookup. At most 2 requests at a time, with a timeout, backoff on 429, a cache by video ID and a temporary memory of failures. When a result arrives, the card is evaluated again only if its content has not changed.
 3. Labels that show the parsed data, the decision and the reason.
 4. extension/src/core/decision-log.js: while dry-run is on, keeps the latest 500 distinct decisions for low-view cards locally, with video ID, view text, parsed count, channel, surface, decision, reason and date. The options page can show a report that I can copy, and can clear it.
 5. Register the feature with its own toggle.
-6. A permanently installed dry-run build for the proving period, using the method proven in Session 1. I run any signing in my own terminal, and you never read the credentials file.
+6. A permanently installed dry-run build for the proving period, using the method proven in Session 1 (section 4 of docs/PLAN.md): a higher version and ./scripts/sign.sh. I run it in my own terminal, and you never read the credentials file.
 
 EXCLUSIONS
 No code that hides cards, no setting for the threshold, no other surfaces and no other features. Turning dry-run off in this version only removes the labels, and the options page must say that hiding is not available yet.
@@ -665,7 +708,7 @@ extension/src/features/low-views.js and registry.js, extension/src/core/channel-
 
 ACCEPTANCE CRITERIA
 You run:
-C1. npm test and npm run lint pass. Every row of the decision table has a test, including exactly 999 and exactly 1,000 views.
+C1. npm test and npm run lint pass. Every row of the decision table has a test, including exactly 999 and exactly 1,000 views, and collaborations.
 C2. No code path hides a card.
 C3. Tests prove that lookups are limited, cached and never made for cards that do not need them.
 I perform in Zen:
@@ -718,7 +761,7 @@ SCOPE, IN THIS ORDER
 4. Ask for my explicit approval to enable hiding, and wait for it.
 5. Add the hide action to extension/src/core/card-pipeline.js, with an attribute on the outer card element and a static rule in extension/src/core/core.css. It applies only when dry-run is off and the decision is hide. When a card's content changes, remove the attribute at once and evaluate again. Turning the feature off or dry-run on must restore every card without reloading.
 6. Keep dry-run on by default, so that I turn it off myself. Update the text in the options page.
-7. Release version 1.0.0 with the permanent installation method proven in Session 1. I run any signing in my own terminal, and you never read the credentials file.
+7. Release version 1.0.0 with the permanent installation method proven in Session 1 (section 4 of docs/PLAN.md): the new version and ./scripts/sign.sh. I run it in my own terminal, and you never read the credentials file.
 8. Check that the repeatable feature prompt in docs/PLAN.md matches the final code, following it as if you had no other context.
 
 EXCLUSIONS
@@ -735,7 +778,7 @@ C3. npm test and npm run lint pass, including tests that hidden cards reappear w
 I perform in Zen:
 R1. With dry-run on, I choose 5 videos marked to hide. When I turn it off, they disappear.
 R2. Turning dry-run on, or the feature off, brings them back without reloading.
-R3. No livestream, premiere or video from a subscribed channel is missing, and scrolling keeps loading content without broken gaps.
+R3. No livestream, premiere, collaboration or video from a subscribed channel is missing, and scrolling keeps loading content without broken gaps.
 R4. Version 1.0.0 is permanently installed and works after a Zen restart.
 
 FINISHING
@@ -797,7 +840,7 @@ SCOPE
 5. Implement it, with automated tests for any logic. For a card filter, have me check its labels in dry-run on every affected page before it hides anything.
 6. If the feature needs a change in the core, explain why and get my approval first. Only card-reader.js may know video card markup.
 7. Mark the entry in docs/NUISANCES.md as done, or add it if it was missing.
-8. Increase the version and guide me through a new permanent install with the method recorded in docs/PROGRESS.md. I run any signing in my own terminal, and you never read the credentials file.
+8. Increase the version and guide me through a new permanent install with the method in section 4 of docs/PLAN.md: ./scripts/sign.sh, which I run in my own terminal, and the .xpi installed from about:addons. You never read the credentials file.
 
 EXCLUSIONS
 No other features, extra settings, new permissions or unrelated refactoring. If you notice another nuisance or improvement, mention it at the end without implementing it.

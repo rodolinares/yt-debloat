@@ -1,0 +1,243 @@
+{
+  "about": "The parts of each card element's own data that hold the channel. Only verified paths, invented values. Read from the page's objects through wrappedJSObject.",
+  "home": {
+    "element": "ytd-rich-item-renderer",
+    "read": "rawProps.data()",
+    "regular": {
+      "content": {
+        "lockupViewModel": {
+          "metadata": {
+            "lockupMetadataViewModel": {
+              "image": {
+                "decoratedAvatarViewModel": {
+                  "rendererContext": {
+                    "commandContext": {
+                      "onTap": {
+                        "innertubeCommand": {
+                          "browseEndpoint": {
+                            "browseId": "UC0000000000000000000001",
+                            "canonicalBaseUrl": "/@example-channel-1"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "metadata": {
+                "contentMetadataViewModel": {
+                  "metadataRows": [
+                    {
+                      "metadataParts": [
+                        {
+                          "text": {
+                            "commandRuns": [
+                              {
+                                "onTap": {
+                                  "innertubeCommand": {
+                                    "browseEndpoint": {
+                                      "browseId": "UC0000000000000000000001",
+                                      "canonicalBaseUrl": "/@example-channel-1"
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "live": {
+      "content": {
+        "lockupViewModel": {
+          "metadata": {
+            "lockupMetadataViewModel": {
+              "metadata": {
+                "contentMetadataViewModel": {
+                  "metadataRows": [
+                    {
+                      "metadataParts": [
+                        {
+                          "text": {
+                            "commandRuns": [
+                              {
+                                "onTap": {
+                                  "innertubeCommand": {
+                                    "browseEndpoint": {
+                                      "browseId": "UC0000000000000000000002",
+                                      "canonicalBaseUrl": "/@example-channel-2"
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "collaboration": {
+      "content": {
+        "lockupViewModel": {
+          "metadata": {
+            "lockupMetadataViewModel": {
+              "metadata": {
+                "contentMetadataViewModel": {
+                  "metadataRows": [
+                    {
+                      "metadataParts": [
+                        {
+                          "text": {}
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "search": {
+    "element": "ytd-video-renderer",
+    "read": "data",
+    "regular": {
+      "channelThumbnailSupportedRenderers": {
+        "channelThumbnailWithLinkRenderer": {
+          "navigationEndpoint": {
+            "browseEndpoint": {
+              "browseId": "UC0000000000000000000004",
+              "canonicalBaseUrl": "/@example-channel-4"
+            }
+          }
+        }
+      },
+      "longBylineText": {
+        "runs": [
+          {
+            "navigationEndpoint": {
+              "browseEndpoint": {
+                "browseId": "UC0000000000000000000004",
+                "canonicalBaseUrl": "/@example-channel-4"
+              }
+            }
+          }
+        ]
+      },
+      "ownerText": {
+        "runs": [
+          {
+            "navigationEndpoint": {
+              "browseEndpoint": {
+                "browseId": "UC0000000000000000000004",
+                "canonicalBaseUrl": "/@example-channel-4"
+              }
+            }
+          }
+        ]
+      },
+      "shortBylineText": {
+        "runs": [
+          {
+            "navigationEndpoint": {
+              "browseEndpoint": {
+                "browseId": "UC0000000000000000000004",
+                "canonicalBaseUrl": "/@example-channel-4"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "watchSidebar": {
+    "element": "yt-lockup-view-model",
+    "read": "rawProps.data()",
+    "regular": {
+      "metadata": {
+        "lockupMetadataViewModel": {
+          "image": {
+            "decoratedAvatarViewModel": {
+              "rendererContext": {
+                "commandContext": {
+                  "onTap": {
+                    "innertubeCommand": {
+                      "browseEndpoint": {
+                        "browseId": "UC0000000000000000000005",
+                        "canonicalBaseUrl": "/@example-channel-5"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "metadata": {
+            "contentMetadataViewModel": {
+              "metadataRows": [
+                {
+                  "metadataParts": [
+                    {
+                      "text": {}
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "regularWithoutHandle": {
+      "metadata": {
+        "lockupMetadataViewModel": {
+          "image": {
+            "decoratedAvatarViewModel": {
+              "rendererContext": {
+                "commandContext": {
+                  "onTap": {
+                    "innertubeCommand": {
+                      "browseEndpoint": {
+                        "browseId": "UC0000000000000000000006"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "metadata": {
+            "contentMetadataViewModel": {
+              "metadataRows": [
+                {
+                  "metadataParts": [
+                    {
+                      "text": {}
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

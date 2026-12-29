@@ -1,0 +1,13 @@
+node_modules/
+
+# Packages and signed files
+dist/
+web-ext-artifacts/
+*.xpi
+*.zip
+.amo-upload-uuid
+
+# Environment files and credentials
+.env
+.env.*
+*.env

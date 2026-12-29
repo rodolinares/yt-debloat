@@ -18,6 +18,8 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 ## Conventions
 
 - Extension code in `extension/`, throwaway diagnostics in `probe/`, tests in `test/`.
+- Content scripts see page objects through Firefox's wrappers. Iterators such as `URLSearchParams.keys()` cannot be looped over there, although they work in Node and jsdom.
+- Card fixtures are in `test/fixtures/`, with invented IDs, channels and titles. Verified markup is in section 2.1 of `docs/PLAN.md`.
 - Classic scripts that attach to `globalThis.YTDB`, loaded in manifest order. Page attributes use the prefix `data-ytdb-`.
 - One branch per session, fast-forwarded into `main` after the user confirms the acceptance criteria. No `Co-Authored-By` trailers.
 - `docs/PLAN.md` is the approved design: follow the session prompt instead of starting another planning workflow. Use `/tdd` for logic and `/systematic-debugging` for bugs.
@@ -30,9 +32,9 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 
 ## Commands
 
-Available from Session 1 on:
-
 - `npm test`: automated tests
 - `npm run lint`: `web-ext lint`
-- `npm run package`: builds the package
-- Load in Zen: `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on**, `\\wsl.localhost\Ubuntu\home\rodo\repos\yt-debloat\extension\manifest.json` (unverified until Session 1)
+- `npm run package`: builds the unsigned package in `dist/`
+- `./scripts/sign.sh`: signs through addons.mozilla.org (unlisted) into `web-ext-artifacts/`. Only the user runs it. Increase the version in `extension/manifest.json` and `package.json` first
+- Load in Zen: `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on**, `\\wsl.localhost\Ubuntu\home\rodo\repos\yt-debloat\extension\manifest.json`. After a change: **Reload** on its card, then F5 on YouTube
+- Running version, in the console of a YouTube tab: `document.documentElement.getAttribute('data-ytdb-loaded')`
