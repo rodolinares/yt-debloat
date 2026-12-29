@@ -71,13 +71,13 @@ test('one page serves as options and popup, and all its files exist', () => {
   const page = 'src/options/options.html';
   assert.equal(manifest.options_ui?.page, page);
   assert.equal(manifest.action?.default_popup, page);
-  const files = [...read(page).matchAll(/(?:src|href)="([^"]+)"/g)].map((match) => match[1]);
+  const files = [...read(page).matchAll(/(?:src|href)="([^"]+)"/g)].map((match) => match[1]).filter((file) => !file.startsWith('https:'));
   assert.ok(files.includes('options.js') && files.includes('../features/registry.js'));
   for (const file of files) assert.ok(fs.existsSync(path.join(root, 'src/options', file)), file);
 });
 
 test('the options page names no feature', () => {
-  const files = ['options.html', 'options.js', 'options.css'].map((file) => read(`src/options/${file}`)).join('\n');
+  const files = ['options.html', 'options.js', 'subscriptions.js', 'options.css'].map((file) => read(`src/options/${file}`)).join('\n');
   for (const { id, name, description } of globalThis.YTDB.registry.all()) {
     for (const text of [id, name, description]) assert.ok(!files.includes(text), text);
   }
@@ -93,8 +93,10 @@ test('hide-home-shorts does not depend on the URL, which changes while the home 
 
 test('only card-reader.js knows the markup of video cards', () => {
   const card = /ytd-|yt-lockup|ytm-|lockupViewModel|LockupViewModel|ContentMetadataViewModel|metadata-(line|item)|BadgeShape/;
+  // Not video cards: the channels of /feed/channels and the element that loads more of them.
+  const allowed = { 'core/subs-scroll.js': /'(ytd-channel-renderer|ytd-continuation-item-renderer)'/g };
   const files = fs.readdirSync(path.join(root, 'src'), { recursive: true }).filter((file) => /\.(js|css|html)$/.test(file));
-  const withMarkup = files.filter((file) => card.test(read(path.join('src', file)))).sort();
+  const withMarkup = files.filter((file) => card.test(read(path.join('src', file)).replace(allowed[file] ?? '', ''))).sort();
   // features.css may target sections of a page.
   assert.deepEqual(withMarkup, ['core/card-reader.js', 'features/features.css']);
 });

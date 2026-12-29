@@ -7,12 +7,38 @@
     <script src="../core/registry.js" defer></script>
     <script src="../features/registry.js" defer></script>
     <script src="../core/settings.js" defer></script>
+    <script src="../core/card-reader.js" defer></script>
+    <script src="../core/subs-store.js" defer></script>
     <script src="options.js" defer></script>
+    <script src="subscriptions.js" defer></script>
   </head>
   <body>
     <h1>yt-debloat</h1>
     <ul id="features"></ul>
     <ul id="diagnostics"></ul>
     <p id="status" role="status"></p>
+    <section id="subs">
+      <h2>Subscriptions</h2>
+      <p id="subs-list"></p>
+      <p id="subs-problem"></p>
+      <p><button id="subs-refresh" type="button">Refresh now</button></p>
+      <p id="subs-result" role="status"></p>
+      <form id="subs-check">
+        <label for="subs-query">Is this channel in the list?</label>
+        <div>
+          <input id="subs-query" type="text" placeholder="@handle or name" autocomplete="off" required>
+          <button type="submit">Check</button>
+        </div>
+        <p id="subs-answer" role="status"></p>
+      </form>
+      <details>
+        <summary>If refreshing fails</summary>
+        <ol>
+          <li>Open <a href="https://www.youtube.com/feed/channels" target="_blank" rel="noopener">your subscriptions</a> and stay on that page.</li>
+          <li>Scroll down until no more channels load. The count appears at the bottom of the page.</li>
+          <li>Wait there until it says that the list is complete.</li>
+        </ol>
+      </details>
+    </section>
   </body>
 </html>

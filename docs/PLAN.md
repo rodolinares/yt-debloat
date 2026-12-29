@@ -42,7 +42,9 @@ Session 1 tested all four in Zen (Gecko 162), signed in, on 2026-12-28. Sanitize
 - Continuations: `POST /youtubei/v1/browse` with `{ context: INNERTUBE_CONTEXT, continuation }`. Channels arrive in `onResponseReceivedActions[].appendContinuationItemsAction.continuationItems[]`.
 - **A signed-out response also has status 200.** Check `logged_in` in `responseContext.serviceTrackingParams[].params[]`, not only the status.
 - Account: `DATASYNC_ID` was the same after a reload and equals `responseContext.mainAppWebResponseContext.datasyncId`. It also exists when signed out, so `LOGGED_IN` must be true.
-- On the page itself, each channel is a `ytd-channel-renderer`, and no visible `ytd-continuation-item-renderer` remains at the end.
+- On the page itself, each channel is a `ytd-channel-renderer`, and no visible `ytd-continuation-item-renderer` remains at the end. The element's `data` has the same shape as `channelRenderer`.
+- Signed out, `/feed/channels` redirects to accounts.google.com. Requests use `redirect: 'manual'`, so this is recognized and nothing is sent there.
+- The account of an open tab is read from the page's own `ytcfg.get('DATASYNC_ID')`, through `wrappedJSObject`.
 
 Measured in Session 0 and still valid: YouTube shortens counts by rounding down (2,599,961 is shown as 2.5M), so "1K" always means at least 1,000.
 
@@ -81,9 +83,9 @@ Facts that affect the reader:
 
 - Manifest V3, plain JavaScript, no build step. Firefox does not support static `import` in manifest content scripts, so files are classic scripts, listed in order in the manifest, that attach to one global: `globalThis.YTDB`.
 - The same files load in Node for tests with `require()`. Runner: `node --test`. Development-only dependencies: `web-ext` (lint, package, sign) and, from Session 3, `jsdom`. Nothing from npm ships in the extension.
-- Permissions: `storage`, and host permission `https://www.youtube.com/*`. Any addition needs a recorded reason and my approval. Zen lists the host permission as optional but grants it on install.
+- Permissions: `storage`, and host permission `https://www.youtube.com/*`. Any addition needs a recorded reason and my approval. Zen lists the host permission as optional, and it can be off (section 4). With it, the options page can find YouTube tabs and send them messages without the `tabs` permission.
 - All YouTube requests run in the content script of a YouTube tab, so they use that tab's cookies (Zen workspaces can use separate containers). No background script unless a session proves one is needed.
-- Content scripts see page objects through Firefox's wrappers. Iterators such as `URLSearchParams.keys()` cannot be looped over there, although they work in Node and jsdom.
+- Content scripts see page objects through Firefox's wrappers. Iterators such as `URLSearchParams.keys()` cannot be looped over there, although they work in Node and jsdom. What `crypto.subtle` returns also belongs to the page: spread it before using methods such as `slice`, which fail with "Permission denied to access property constructor".
 - Prefix for every attribute written to the page: `data-ytdb-`.
 - Nothing leaves the browser except requests to `www.youtube.com`. No telemetry.
 
@@ -99,8 +101,9 @@ Facts that affect the reader:
 | `extension/src/core/behaviors.js` | Starts and cleans up behaviors on navigation | 2 |
 | `extension/src/features/registry.js` | The list of feature entries | 2 |
 | `extension/src/features/features.css` | One rule per CSS-only feature | 2 |
-| `extension/src/content/main.js` | Connects everything on the page. Session 1 left a minimal version that writes the running version to `data-ytdb-loaded` | 1, then 2 |
-| `extension/src/options/options.html`, `.js`, `.css` | Options generated from the registry | 2 |
+| `extension/src/content/main.js` | Connects everything on the page. Session 1 left a minimal version that writes the running version to `data-ytdb-loaded` | 1, then 2, 3 and 4 |
+| `extension/src/options/options.html`, `.js`, `.css` | Options generated from the registry | 2, then 3 and 4 |
+| `extension/src/options/subscriptions.js` | State of the subscription list, manual refresh and check | 4 |
 | `extension/src/core/view-count.js` | Text to number, or `null` | 3 |
 | `extension/src/core/card-reader.js` | **The only module that knows video card markup** | 3 |
 | `extension/src/core/card-watcher.js` | Finds cards and re-evaluates changed ones | 3 |
@@ -182,11 +185,22 @@ Dry-run labels are drawn with a CSS pseudo-element from a `data-ytdb-label` attr
   channels: [{ id, handle, name }], lastAttempt: { at, ok, error } }
 ```
 
+If no attempt has succeeded yet, the record holds only `lastAttempt`, and it reads as no list. `error` is a short code, never text from YouTube.
+
 - `accountKey` is a shortened SHA-256 of the account identifier verified in Session 1. Signed out or unidentified means no list, so nothing is hidden.
 - **Confirmed complete** means: every response was signed in, belonged to the same account and was recognized, at least one channel was found, and the last response had no continuation token. For the scroll fallback: the end of the page was reached and no loading element remained.
 - A new list replaces the old one only when complete. A failed refresh keeps the previous list and records the error.
 - Refresh when the list is over 24 hours old and a YouTube tab is open, with a storage lease so several tabs do not repeat the work. The options page has a manual refresh button.
+- After a failure, automatic attempts wait one hour. The manual button does not wait.
 - A complete list is trusted for 7 days. After that, if refreshing keeps failing, it counts as unconfirmed and nothing is hidden.
+- The scroll fallback works on every visit to `/feed/channels` and shows its progress there, in `data-ytdb-subs`. A complete result replaces the stored list.
+
+Interfaces, all in `subs-store.js` unless noted:
+- `YTDB.readPageAccount(window)` (`subs-parse.js`): the identifier of the tab's account, or `null` if signed out. It is known from `DOMContentLoaded`. Never store or show it.
+- `YTDB.createSubsStore({ storage, crypto, now })`: `accountKey(account)` gives the key, and `read(key)` gives the record, with `status: null` if there is no list.
+- `YTDB.subsFreshness(record, now)` returns `{ trusted, due }`. Use a list only if `trusted`.
+- `YTDB.createSubsMatcher(channels)` returns a function that takes a card and returns `'id'`, `'handle'`, `'name'` or `null`.
+- `main.js` answers the messages `subs-account` and `subs-refresh` from the options page.
 
 ### 3.7 The hide decision
 
@@ -223,6 +237,10 @@ Zen is on Windows and the code is in WSL.
 WSL must be running. After a change, click **Reload** on the extension's card and reload the YouTube tab. Session 1 verified this, so there is no mirror on `C:`. To see which version is running, use `document.documentElement.getAttribute('data-ytdb-loaded')` in the console of a YouTube tab.
 
 The temporary and the permanent copy share one add-on ID. In Session 2 the temporary copy took over from the permanent one while loaded. Confirm the running version this way, and remove the temporary copy before a permanent install. Raise the version with `npm version <x.y.z> --no-git-tag-version`, which updates `package.json` and `package-lock.json`, and set the same one in `extension/manifest.json`.
+
+**Site access.** In Session 4, Zen had yt-debloat's access to youtube.com switched off, for an unknown reason. The extension then ran on a page only after a click on its icon, and `data-ytdb-loaded` was `null`. The switch is in `about:addons`, yt-debloat, **Permissions**. Reloading the temporary copy did not change it. The options page says when the access is missing.
+
+**Console with extension storage.** `browser` is not available in the console of **Inspect**. Open `moz-extension://<Internal UUID>/src/options/options.html` in a tab, with the UUID from `about:debugging`, and use the console of that tab.
 
 A temporary extension disappears when Zen closes, and its stored settings may go with it. Everyday use needs a permanent install.
 
@@ -324,7 +342,7 @@ In the criteria below, **C** checks are run by Claude and **R** checks are perfo
 
 **Depends on.** Session 1 (A1 verdict, response shapes, account identifier) and Session 2 (settings, options).
 
-**Files.** The Session 4 rows of section 3.2, `extension/src/content/main.js`, `extension/src/options/*`, `extension/manifest.json`, `test/subs-parse.test.js`, `test/subs-fetch.test.js`, `test/subs-scroll.test.js`, `test/subs-store.test.js`, `test/fixtures/*`, `docs/*`, `CLAUDE.md`.
+**Files.** The Session 4 rows of section 3.2, `extension/src/content/main.js`, `extension/src/core/core.css`, `extension/src/options/*`, `extension/manifest.json`, `package.json`, `package-lock.json`, `test/manifest.test.js`, `test/consistency.test.js`, `test/subs-parse.test.js`, `test/subs-fetch.test.js`, `test/subs-scroll.test.js`, `test/subs-store.test.js`, `test/fixtures/*`, `docs/*`, `CLAUDE.md`.
 
 **Acceptance.**
 - C1. Tests and lint pass, covering multiple pages, a failure midway, a signed-out response, an account change midway, an unrecognized response, a repeated token, and the 24-hour and 7-day limits.
@@ -392,6 +410,7 @@ One feature per session, from `docs/NUISANCES.md`. CSS-only features can be adde
 | YouTube changes its markup or internal responses | Features stop working | Markup is in one module, unknown always means visible, and labels show what broke |
 | YouTube changes the authorization header (variant B) | The list cannot be refreshed | Scroll fallback; an old list is trusted for 7 days, then nothing is hidden |
 | The card's own data stops being readable | The sidebar shows no channel, so more lookups | Channel link and oEmbed; otherwise the card stays visible |
+| Zen's access to youtube.com is off | Nothing works until the icon is clicked | The options page says so; checked before each manual check |
 | oEmbed is limited or refuses some videos | Some low-view videos stay visible | Limited queue and cache; accepted by design |
 | Subscribing to a small channel between refreshes | Its videos could be hidden for up to a day | Manual refresh; documented limitation |
 | Signing is rejected or delayed | No signed install | Signing worked in Session 1. Unsigned fallback, untested |
@@ -700,6 +719,7 @@ WORKING RULES
 - Do not copy code from Unhook. Do not use the official YouTube Data API. Do not add features, settings or permissions that were not requested.
 - When information is missing or uncertain, videos stay visible.
 - Unhook is no longer installed. If I reinstall it, ask me to disable it before any check in Zen.
+- Before any check in Zen, make sure that the access to www.youtube.com is on in about:addons, yt-debloat, Permissions. If it is off, the extension runs on a page only after I click its icon, and data-ytdb-loaded is null.
 - Before asking me for a manual check, automate what can be checked signed out, for example with the extension in a headless Firefox and a temporary profile, from scripts outside the repository. Leave me only what needs my signed-in session or Zen, preferably as one console command whose output has no titles, channels or video IDs. Signed-out results do not replace my checks.
 
 GOAL
@@ -709,7 +729,7 @@ The rule: hide a video with fewer than 1,000 views only when it comes from a cha
 SCOPE
 Follow section 3.7 of docs/PLAN.md.
 1. extension/src/features/low-views.js: a pure function that applies the decision table in order. It returns hide only when the view count was read and is below 1,000, the subscription list is confirmed complete for the current account, the card credits a single channel, that channel is resolved by ID or handle, and it does not match any subscription by ID, handle or name. Collaborations are always kept, because one of their channels may be a subscription that the card or oEmbed does not identify. In every other case it returns keep with a reason. Livestreams, premieres and Shorts are always kept. It applies only to the home page, search results and the watch-page sidebar, not to channel pages, playlists or history. A matching name proves a subscription, but a name that does not match leaves the channel unresolved.
-2. extension/src/core/channel-lookup.js: for low-view cards whose channel is still unresolved, looks up the video through YouTube's oEmbed endpoint. Session 1 found that almost every card already carries its channel ID, and that oEmbed returns a handle, never an ID, or status 401 for some videos. In Session 3, no single-channel card lacked an ID, signed in or signed out. So before writing this file, tell me that and ask whether I still want the lookup. At most 2 requests at a time, with a timeout, backoff on 429, a cache by video ID and a temporary memory of failures. When a result arrives, the card is evaluated again only if its content has not changed: the watcher passes isCurrent() to onCard for this. main.js must also start passing the pipeline a context with the subscription list.
+2. extension/src/core/channel-lookup.js: for low-view cards whose channel is still unresolved, looks up the video through YouTube's oEmbed endpoint. Session 1 found that almost every card already carries its channel ID, and that oEmbed returns a handle, never an ID, or status 401 for some videos. In Session 3, no single-channel card lacked an ID, signed in or signed out. So before writing this file, tell me that and ask whether I still want the lookup. At most 2 requests at a time, with a timeout, backoff on 429, a cache by video ID and a temporary memory of failures. When a result arrives, the card is evaluated again only if its content has not changed: the watcher passes isCurrent() to onCard for this. main.js must also start passing the pipeline a context with the subscription list. Section 3.6 lists what Session 4 left for this: readPageAccount, createSubsStore, subsFreshness and createSubsMatcher. The list arrives after the first cards and changes with each refresh, so evaluate every card again (watcher.refresh) when it changes.
 3. Labels that show the parsed data, the decision and the reason.
 4. extension/src/core/decision-log.js: while dry-run is on, keeps the latest 500 distinct decisions for low-view cards locally, with video ID, view text, parsed count, channel, surface, decision, reason and date. Search draws a video's duration late, so a card is first unknown and then a video: the log must keep only the final decision for each video and surface. The options page can show a report that I can copy, and can clear it.
 5. Register the feature with its own toggle. Its ID is low-views, and the consistency test requires extension/src/features/low-views.js in the manifest, before src/content/main.js. It attaches itself to YTDB.implementations.
@@ -765,6 +785,7 @@ WORKING RULES
 - Do not copy code from Unhook. Do not use the official YouTube Data API. Do not add features, settings or permissions that were not requested.
 - When information is missing or uncertain, videos stay visible.
 - Unhook is no longer installed. If I reinstall it, ask me to disable it before any check in Zen.
+- Before any check in Zen, make sure that the access to www.youtube.com is on in about:addons, yt-debloat, Permissions. If it is off, the extension runs on a page only after I click its icon, and data-ytdb-loaded is null.
 - Before asking me for a manual check, automate what can be checked signed out, for example with the extension in a headless Firefox and a temporary profile, from scripts outside the repository. Leave me only what needs my signed-in session or Zen, preferably as one console command whose output has no titles, channels or video IDs. Signed-out results do not replace my checks.
 
 GOAL
@@ -830,6 +851,7 @@ WORKING RULES
 - Do not copy code from Unhook. Do not use the official YouTube Data API. Do not add features, settings or permissions that were not requested.
 - When information is missing or uncertain, videos stay visible.
 - Unhook is no longer installed. If I reinstall it, ask me to disable it before any check in Zen.
+- Before any check in Zen, make sure that the access to www.youtube.com is on in about:addons, yt-debloat, Permissions. If it is off, the extension runs on a page only after I click its icon, and data-ytdb-loaded is null.
 - Before asking me for a manual check, automate what can be checked signed out, for example with the extension in a headless Firefox and a temporary profile, from scripts outside the repository. Leave me only what needs my signed-in session or Zen, preferably as one console command whose output has no titles, channels or video IDs. Signed-out results do not replace my checks.
 
 THE FEATURE I WANT

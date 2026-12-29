@@ -18,7 +18,7 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 ## Conventions
 
 - Extension code in `extension/`, throwaway diagnostics in `probe/`, tests in `test/`.
-- Content scripts see page objects through Firefox's wrappers. Iterators such as `URLSearchParams.keys()` cannot be looped over there, although they work in Node and jsdom.
+- Content scripts see page objects through Firefox's wrappers. Iterators such as `URLSearchParams.keys()` cannot be looped over there, although they work in Node and jsdom. Spread what `crypto.subtle` returns before slicing it.
 - Card fixtures are in `test/fixtures/`, with invented IDs, channels and titles, and are opened in jsdom with `test/fixtures/load.js`. Verified markup is in section 2.1 of `docs/PLAN.md`.
 - Classic scripts that attach to `globalThis.YTDB`, loaded in manifest order. Page attributes use the prefix `data-ytdb-`.
 - `data-ytdb-page` follows the URL, which changes up to a second before YouTube replaces the page. Limit CSS rules with YouTube's page container instead.
@@ -30,6 +30,7 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 - Claude cannot see the user's signed-in YouTube or Zen. Give exact steps, say exactly what to paste back, and wait. Never guess.
 - Never request, store or print cookies, tokens, account identifiers or signing credentials. Credentials live in `~/.config/yt-debloat/amo.env`; do not read that file. The user runs signing in their own terminal.
 - Unhook is no longer installed. If it returns, it must be disabled during checks in Zen.
+- If the extension does not run in Zen (`data-ytdb-loaded` is `null`), first check its access to www.youtube.com in `about:addons`, **Permissions**.
 - Automate what can be checked signed out before asking the user, and leave them only what needs their session or Zen. Signed-out results do not replace their checks.
 
 ## Commands
@@ -39,4 +40,5 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 - `npm run package`: builds the unsigned package in `dist/`
 - `./scripts/sign.sh`: signs through addons.mozilla.org (unlisted) into `web-ext-artifacts/`. Only the user runs it. Increase the version first: `npm version <x.y.z> --no-git-tag-version`, and the same one in `extension/manifest.json`
 - Load in Zen: `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on**, `\\wsl.localhost\Ubuntu\home\rodo\repos\yt-debloat\extension\manifest.json`. After a change: **Reload** on its card, then F5 on YouTube
+- Console with the extension's storage: the options page opened in a tab, `moz-extension://<Internal UUID>/src/options/options.html`. **Inspect** has no `browser`
 - Running version, in the console of a YouTube tab: `document.documentElement.getAttribute('data-ytdb-loaded')`

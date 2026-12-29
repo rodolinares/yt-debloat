@@ -12,7 +12,7 @@ A session is **complete** only when all its acceptance criteria are met and conf
 | 1. Test the assumptions | Complete |
 | 2. Core and first feature | Complete |
 | 3. Card reading | Complete |
-| 4. Subscriptions | Not started |
+| 4. Subscriptions | Complete |
 | 5. View filter in dry-run | Not started |
 | 6. Enable hiding | Not started |
 
@@ -198,3 +198,56 @@ The user confirmed the criteria and approved the commit and the merge on 2026-12
 - In search, Session 6 would hide a card only when its duration is drawn, so results may jump while scrolling. It is in the Session 6 prompt.
 
 **For the next session:** use `YTDB.normalizeHandle` for subscriptions. The interfaces of the reader, watcher and pipeline are in section 3.5 of the plan.
+
+## Session 4: Subscriptions (2026-12-28) - complete
+
+**Completed:** the subscription list, read by request or by scrolling, stored per account, refreshed daily or by hand, with its state and a check in the options page. Version 0.4.0, not signed. Nothing uses the list yet.
+
+**Files changed:** `extension/manifest.json`, `extension/src/core/{subs-parse,subs-fetch,subs-scroll,subs-store}.js`, `extension/src/core/core.css`, `extension/src/content/main.js`, `extension/src/options/{options.html,options.css,subscriptions.js}`, `test/{subs-parse,subs-fetch,subs-scroll,subs-store,manifest,consistency}.test.js`, `test/fixtures/load.js`, `package.json`, `package-lock.json`, `docs/PLAN.md`, `docs/PROGRESS.md`, `CLAUDE.md`.
+
+**Decisions and reasons:**
+- The markup test allows `ytd-channel-renderer` and `ytd-continuation-item-renderer`, only in `subs-scroll.js`. The user approved it, and version 0.4.0 as well.
+- A failed first attempt stores only `lastAttempt`, so it can never count as a list.
+- After a failure, automatic attempts wait one hour, so that each navigation does not repeat it.
+- Any item that is not a channel in YouTube's list makes the response unrecognized, because channels in a new form would otherwise be missed silently.
+- Redirects are not followed, so the authorization header cannot reach another site.
+- The scroll fallback works on every visit to `/feed/channels`, with a box that shows the progress. The end must last about 2.5 seconds without new channels.
+- Without a YouTube tab, the options page shows a stored list only if there is exactly one.
+
+**Verified findings (YouTube, Zen):**
+- Signed in, in Zen: the requests and the scrolling both give 127 channels.
+- Signed out, `/feed/channels` redirects to accounts.google.com.
+- The options page can find YouTube tabs and message them without the `tabs` permission.
+- Zen had the extension's access to youtube.com switched off, so it ran only after a click on its icon. Reproduced in headless Firefox by removing that access. The reason is unknown. Reloading the temporary copy kept the switch on.
+- The console of **Inspect** in `about:debugging` has no `browser`. The options page opened in a tab does.
+
+**Bugs found and fixed, each with a regression test:**
+- In a real Firefox, the account key failed with "Permission denied to access property constructor", because `slice` was used on what `crypto.subtle` returns. Node does not show it.
+- Without access to youtube.com, the options page asked for a YouTube tab that was already open. Now it explains the access.
+
+**Deviations from the plan:**
+- `core.css`, `options/subscriptions.js`, `package.json`, `package-lock.json` and `test/consistency.test.js` were not in the file list. Section 5 is corrected.
+- Tests were written before the code one module at a time, not one case at a time. To check them, 20 rules were broken one by one in a copy. The tests caught 19, and a new test catches the other.
+- The extension also ran in a headless Firefox 151, from scripts outside the repository: signed out on the real site, and with YouTube's answers replaced by invented ones to simulate a session.
+
+**Test results:** `npm test`: 172 pass, 0 fail. `npm run lint`: 0 errors, 0 warnings.
+
+**Acceptance criteria:**
+- C1. Met. See the test results.
+- C2. Met. `test/subs-store.test.js`.
+- C3. Met. `test/subs-store.test.js`.
+- C4. Met. `test/subs-store.test.js`.
+- R1. Met. 127 channels by request in the options page, and 127 on the page with nothing left to load.
+- R2. Met. Five of five found, including the last one. An invented channel was not.
+- R3. Met. The manual refresh changed the source and the time. Without a YouTube tab, it explained that one is needed and kept showing the list.
+- R4. Met. 127 channels by scrolling, and stored.
+- R5. Met. A list dated 2 days back was refreshed by itself on opening YouTube.
+
+The user confirmed the criteria and approved the commit and the merge on 2026-12-28.
+
+**Known problems:**
+- The reason why Zen had the access switched off is unknown, so it may happen again.
+- Account switching and non-Latin handles were checked only by automated tests.
+- A channel subscribed to between refreshes is missing from the list for up to a day.
+
+**For the next session:** the interfaces are in section 3.6 of the plan. The list arrives after the first cards, so the cards must be evaluated again when it changes.

@@ -38,4 +38,53 @@
       watching = true;
     })
     .catch((error) => report('settings', error));
+
+  // The list of subscriptions. Nothing uses it yet.
+  const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+  const getAccount = () => YTDB.readPageAccount(window);
+  const store = YTDB.createSubsStore({ storage: browser.storage, crypto, now: Date.now });
+  const refreshList = YTDB.createSubsRefresh({
+    store,
+    fetchList: YTDB.createSubsFetch({
+      fetch: (...request) => fetch(...request), crypto, getCookies: () => document.cookie, now: Date.now, pause,
+    }),
+    getAccount,
+    newId: () => crypto.randomUUID(),
+    pause,
+  });
+  const refreshIfDue = () => { refreshList().catch((error) => report('subscriptions', error)); };
+
+  // The account is known when the page's own scripts have run. A tab can also stay open for days.
+  document.addEventListener('DOMContentLoaded', refreshIfDue);
+  YTDB.page.onNavigate(refreshIfDue);
+  setInterval(refreshIfDue, 3_600_000);
+
+  const scroll = YTDB.createSubsScroll({
+    window,
+    getAccount,
+    onProgress(state) {
+      const text = state && `yt-debloat: ${state.count} channels read. ${state.complete ? 'The list is complete.' : 'Scroll down to the end of the page.'}`;
+      if (text) document.documentElement.setAttribute('data-ytdb-subs', text);
+      else document.documentElement.removeAttribute('data-ytdb-subs');
+    },
+    onComplete({ account, channels }) {
+      store.accountKey(account)
+        .then((key) => store.saveComplete(key, { source: 'scroll', channels }))
+        .catch((error) => report('subscriptions', error));
+    },
+  });
+  YTDB.page.onNavigate(scroll.navigate);
+  scroll.navigate();
+
+  // Requests from the options page. The account leaves this tab only as the key of its list.
+  const answers = {
+    'subs-account': async () => {
+      const account = getAccount();
+      return { key: account === null ? null : await store.accountKey(account) };
+    },
+    'subs-refresh': () => refreshList({ manual: true }),
+  };
+  browser.runtime.onMessage.addListener((message) => (
+    Object.hasOwn(answers, message?.type) ? answers[message.type]() : undefined
+  ));
 })();

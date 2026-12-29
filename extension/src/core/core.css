@@ -15,3 +15,19 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+/* Progress of the scroll fallback, on /feed/channels only. */
+html[data-ytdb-subs]::after {
+  content: attr(data-ytdb-subs);
+  position: fixed;
+  z-index: 9999;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-left: 3px solid #f5a623;
+  background: #1f1f1f;
+  color: #fff;
+  font: 14px/1.4 system-ui, sans-serif;
+  pointer-events: none;
+}
