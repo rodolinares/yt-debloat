@@ -77,7 +77,7 @@ test('one page serves as options and popup, and all its files exist', () => {
 });
 
 test('the options page names no feature', () => {
-  const files = ['options.html', 'options.js', 'subscriptions.js', 'options.css'].map((file) => read(`src/options/${file}`)).join('\n');
+  const files = ['options.html', 'options.js', 'subscriptions.js', 'decisions.js', 'options.css'].map((file) => read(`src/options/${file}`)).join('\n');
   for (const { id, name, description } of globalThis.YTDB.registry.all()) {
     for (const text of [id, name, description]) assert.ok(!files.includes(text), text);
   }
@@ -99,4 +99,11 @@ test('only card-reader.js knows the markup of video cards', () => {
   const withMarkup = files.filter((file) => card.test(read(path.join('src', file)).replace(allowed[file] ?? '', ''))).sort();
   // features.css may target sections of a page.
   assert.deepEqual(withMarkup, ['core/card-reader.js', 'features/features.css']);
+});
+
+test('nothing can hide a card: core.css hides nothing, and scripts change no styles', () => {
+  const css = read('src/core/core.css');
+  assert.doesNotMatch(css, /display:\s*none|visibility|opacity|content-visibility|clip|(height|scale):?\s*0/);
+  const scripts = content.js.map((file) => read(file)).join('\n');
+  assert.doesNotMatch(scripts, /\.style\b|\.hidden\b|classList|className|\.remove\(\)|replaceWith|removeChild|innerHTML|setAttribute\('(style|hidden|class)/);
 });

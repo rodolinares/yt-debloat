@@ -19,27 +19,33 @@
   YTDB.page.start();
 
   const pipeline = YTDB.createCardPipeline({ registry, implementations, onError: report });
+  const log = YTDB.createDecisionLog({ storage: browser.storage, now: Date.now, onError: report });
+  let dryRun = false; // Until the settings are read.
   const watcher = YTDB.createCardWatcher({
     reader: YTDB.createCardReader(),
     window,
-    onCard: (element, card) => pipeline.apply(element, card),
+    onCard(element, card) {
+      const decisions = pipeline.apply(element, card, { matchSubscription: currentMatcher() });
+      if (dryRun) log.record(card, decisions);
+    },
     onClear: pipeline.clear,
     onError: report,
   });
   let watching = false;
+  const refreshCards = () => { if (watching) watcher.refresh(); };
 
   YTDB.createSettings({ registry, storage: browser.storage })
     .watch((settings) => {
       cssFlags.apply(settings.features);
       behaviors.setEnabled(settings.features);
       pipeline.configure(settings);
+      dryRun = settings.dryRun;
       if (watching) watcher.refresh();
       else watcher.start();
       watching = true;
     })
     .catch((error) => report('settings', error));
 
-  // The list of subscriptions. Nothing uses it yet.
   const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
   const getAccount = () => YTDB.readPageAccount(window);
   const store = YTDB.createSubsStore({ storage: browser.storage, crypto, now: Date.now });
@@ -52,12 +58,47 @@
     newId: () => crypto.randomUUID(),
     pause,
   });
+
+  // The list in use: { account, key, record, match, trusted }, or null.
+  let list = null;
+  let lastRead = 0;
+
+  // Null unless there is a complete, recent list of the account that this tab is signed in to now.
+  function currentMatcher() {
+    if (list === null || list.account !== getAccount()) return null;
+    return YTDB.subsFreshness(list.record, Date.now()).trusted ? list.match : null;
+  }
+
+  async function readList() {
+    lastRead += 1;
+    const reading = lastRead;
+    const account = getAccount();
+    let next = null;
+    if (account !== null) {
+      const key = await store.accountKey(account);
+      const record = await store.read(key);
+      const { trusted } = YTDB.subsFreshness(record, Date.now());
+      next = { account, key, record, match: YTDB.createSubsMatcher(record.channels), trusted };
+    }
+    if (reading !== lastRead) return; // A later reading has the current list.
+    const version = (value) => JSON.stringify([value?.key, value?.trusted, value?.record.completedAt]);
+    const changed = version(next) !== version(list);
+    list = next;
+    if (changed) refreshCards();
+  }
+  const updateList = () => { readList().catch((error) => report('subscriptions', error)); };
+
   const refreshIfDue = () => { refreshList().catch((error) => report('subscriptions', error)); };
 
   // The account is known when the page's own scripts have run. A tab can also stay open for days.
-  document.addEventListener('DOMContentLoaded', refreshIfDue);
-  YTDB.page.onNavigate(refreshIfDue);
-  setInterval(refreshIfDue, 3_600_000);
+  for (const task of [updateList, refreshIfDue]) {
+    document.addEventListener('DOMContentLoaded', task);
+    YTDB.page.onNavigate(task);
+    setInterval(task, 3_600_000);
+  }
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && Object.keys(changes).some((name) => name.startsWith(YTDB.SUBS_PREFIX))) updateList();
+  });
 
   const scroll = YTDB.createSubsScroll({
     window,

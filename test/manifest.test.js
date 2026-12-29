@@ -49,10 +49,10 @@ test('runs one content script, on www.youtube.com, at document_start', () => {
 });
 
 // Runs the real scripts in manifest order, in a page without a browser around it.
-function runContentScripts({ html = '', href = 'https://www.youtube.com/', settings, before = () => {}, config = {}, fetch = async () => { throw new Error('No request was expected'); } }) {
+function runContentScripts({ html = '', href = 'https://www.youtube.com/', settings, lists = {}, before = () => {}, config = {}, fetch = async () => { throw new Error('No request was expected'); } }) {
   const listeners = [];
   const messages = [];
-  const stored = settings ? { settings } : {};
+  const stored = { ...lists, ...(settings ? { settings } : {}) };
   const { window } = new JSDOM(html, { url: href, runScripts: 'outside-only' });
   windows.push(window);
   Object.defineProperty(window, 'crypto', { value: webcrypto });
@@ -61,9 +61,16 @@ function runContentScripts({ html = '', href = 'https://www.youtube.com/', setti
     runtime: { getManifest: () => ({ version: '9.8.7' }), onMessage: { addListener: (listener) => messages.push(listener) } },
     storage: {
       local: {
-        get: async (key) => (key in stored ? { [key]: stored[key] } : {}),
-        set: async (values) => { Object.assign(stored, structuredClone(values)); },
-        remove: async (key) => { delete stored[key]; },
+        get: async (keys) => {
+          const names = keys === null ? Object.keys(stored) : [keys].flat();
+          return structuredClone(Object.fromEntries(names.filter((name) => name in stored).map((name) => [name, stored[name]])));
+        },
+        set: async (values) => {
+          Object.assign(stored, structuredClone(values));
+          const changes = Object.fromEntries(Object.entries(values).map(([name, newValue]) => [name, { newValue }]));
+          listeners.forEach((listener) => listener(changes, 'local'));
+        },
+        remove: async (keys) => { for (const name of [keys].flat()) delete stored[name]; },
       },
       onChanged: { addListener: (listener) => listeners.push(listener) },
     },
@@ -76,6 +83,8 @@ function runContentScripts({ html = '', href = 'https://www.youtube.com/', setti
     attributes: () => Object.fromEntries([...window.document.documentElement.attributes].map(({ name, value }) => [name, value])),
     change: (newValue) => listeners.forEach((listener) => listener({ settings: { newValue } }, 'local')),
     document: window.document,
+    storage: window.browser.storage.local,
+    window,
     send: (message) => messages.map((listener) => listener(message)).find((answer) => answer !== undefined),
     stored,
   };
@@ -118,17 +127,107 @@ test('labels every card, updates the labels, and removes them when dry-run is tu
   assert.equal(document.querySelectorAll('*').length, elements, 'no elements are added to the page');
 });
 
-test('card filters receive the card, and nothing internal as their context', async () => {
+const { pageConfig } = fixture.subscriptions;
+
+test('card filters receive the card and, without a list, nothing to match it with', async () => {
   const calls = [];
   runContentScripts({ html: fixture.html('watch'), before: (YTDB) => {
     YTDB.registry = YTDB.createRegistry([{ id: 'fake', type: 'card-filter', name: 'F', description: 'F.', defaultEnabled: true }]);
-    YTDB.implementations = { fake: { evaluate: (card, context) => { calls.push([card.videoId, context]); return { action: 'keep', reason: 'x' }; } } };
+    YTDB.implementations = { fake: { evaluate: (card, context) => { calls.push([card.videoId, { ...context }]); return { action: 'keep', reason: 'x' }; } } };
   } });
   await settled();
-  assert.deepEqual(calls, [13, 14, 15, 16].map((number) => [`vid000000${number}`, undefined]));
+  assert.deepEqual(calls, [13, 14, 15, 16].map((number) => [`vid000000${number}`, { matchSubscription: null }]));
 });
 
-const { pageConfig } = fixture.subscriptions;
+// The storage key of the list for the account in pageConfig.
+async function subsKey(account = pageConfig.DATASYNC_ID) {
+  const hash = await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode(account));
+  return `subs:${Buffer.from(hash).subarray(0, 8).toString('hex')}`;
+}
+const listOf = (channel, completedAt = Date.now()) => ({
+  status: 'complete', source: 'requests', completedAt, channels: [channel], lastAttempt: { at: completedAt, ok: true, error: null },
+});
+const OTHER = { id: 'UCother', handle: 'nobody', name: 'Nobody' };
+const DAY = 86_400_000;
+
+// The search page has the fixture's low-view video, whose link names its channel. No request is expected: a fetch fails the test.
+async function openSearch(options) {
+  const requests = [];
+  const page = runContentScripts({
+    html: fixture.html('search'), href: 'https://www.youtube.com/results?search_query=x', config: pageConfig,
+    fetch: async (url) => { requests.push(url); throw new Error('No request was expected'); }, ...options,
+  });
+  await waitFor(() => labelsOf(page).length > 0);
+  return { ...page, requests };
+}
+const labelsOf = ({ document }) => [...document.querySelectorAll('[data-ytdb-label]')].map((card) => card.dataset.ytdbLabel);
+const lastLines = (page) => labelsOf(page).map((label) => label.split('\n').at(-1)).filter((line) => line.startsWith('low-views'));
+async function waitFor(condition) {
+  for (let turn = 0; turn < 200 && !condition(); turn += 1) await settled();
+  assert.ok(condition(), 'the expected state was not reached');
+}
+const HIDE_LINE = 'low-views: WOULD HIDE · low-views-not-subscribed';
+const UNCONFIRMED = 'low-views: keep · subscriptions-unconfirmed';
+
+test('with a list, the low-view video of another channel would be hidden, and nothing but the labels changes', async () => {
+  const page = await openSearch({ lists: { [await subsKey()]: listOf(OTHER) } });
+  await waitFor(() => lastLines(page).includes(HIDE_LINE));
+  assert.deepEqual(page.requests, [], 'no channel is looked up');
+  assert.equal(lastLines(page).filter((line) => line === HIDE_LINE).length, 1);
+  const { document } = page;
+  document.querySelectorAll('[data-ytdb-label]').forEach((card) => card.removeAttribute('data-ytdb-label'));
+  assert.equal(document.body.innerHTML, new JSDOM(fixture.html('search')).window.document.body.innerHTML);
+});
+
+test('the labels follow the list: missing, then stored, then replaced', async () => {
+  const page = await openSearch({ lists: { [await subsKey()]: { lastAttempt: { at: Date.now(), ok: false, error: 'x' } } } });
+  await waitFor(() => lastLines(page).includes(UNCONFIRMED));
+  assert.ok(!lastLines(page).includes(HIDE_LINE));
+  await page.storage.set({ [await subsKey()]: listOf(OTHER) });
+  await waitFor(() => lastLines(page).includes(HIDE_LINE));
+  const [, , handle] = /\n(.*\n)?@([^ ]+) .*\nlow-views: WOULD HIDE/.exec(labelsOf(page).find((label) => label.endsWith(HIDE_LINE)));
+  await page.storage.set({ [await subsKey()]: listOf({ id: 'UCx', handle, name: 'X' }, Date.now() + 1) });
+  await waitFor(() => lastLines(page).includes('low-views: keep · subscribed'));
+  assert.ok(!lastLines(page).includes(HIDE_LINE));
+});
+
+test('a list that is too old, or of another account, is not used', async () => {
+  const failed = { at: Date.now(), ok: false, error: 'x' }; // So that no refresh is tried now.
+  const old = await openSearch({ lists: { [await subsKey()]: { ...listOf(OTHER, Date.now() - 8 * DAY), lastAttempt: failed } } });
+  const other = await openSearch({ lists: { [await subsKey('other||')]: listOf(OTHER), [await subsKey()]: { lastAttempt: failed } } });
+  for (const page of [old, other]) {
+    await waitFor(() => lastLines(page).includes(UNCONFIRMED));
+    for (let turn = 0; turn < 20; turn += 1) await settled();
+    assert.ok(!lastLines(page).includes(HIDE_LINE));
+  }
+});
+
+test('a list is not used once the tab belongs to another account', async () => {
+  const config = { ...pageConfig };
+  const page = await openSearch({ config, lists: { [await subsKey()]: listOf(OTHER) } });
+  await waitFor(() => lastLines(page).includes(HIDE_LINE));
+  config.LOGGED_IN = false;
+  page.change({ version: 1, features: {}, dryRun: true }); // Evaluates every card again.
+  assert.ok(!lastLines(page).includes(HIDE_LINE));
+  assert.ok(lastLines(page).includes(UNCONFIRMED));
+});
+
+test('decisions are logged only while dry-run is on', async () => {
+  const lists = { [await subsKey()]: listOf(OTHER) };
+  const decisionsIn = ({ stored }) => Object.values(stored).filter((value) => value?.action).map(({ action }) => action);
+  const timers = [];
+  const before = (YTDB) => {
+    const create = YTDB.createDecisionLog;
+    YTDB.createDecisionLog = (options) => create({ ...options, schedule: (callback) => timers.push(callback) });
+  };
+  const off = runContentScripts({ html: fixture.html('search'), config: pageConfig, lists, settings: { dryRun: false }, before });
+  for (let turn = 0; turn < 50; turn += 1) await settled();
+  assert.deepEqual([timers.length, labelsOf(off)], [0, []]);
+  const on = await openSearch({ lists, before });
+  await waitFor(() => lastLines(on).includes(HIDE_LINE));
+  await Promise.all(timers.map((callback) => callback()));
+  assert.equal(decisionsIn(on).filter((action) => action === 'hide').length, 1);
+});
 
 test('signed out, the scripts make no request, and the options page is told', async () => {
   const requests = [];
@@ -166,7 +265,10 @@ async function openOptions({ stored = {}, tabs = [], access = true } = {}) {
   Object.defineProperty(window, 'crypto', { value: webcrypto });
   window.browser = {
     storage: {
-      local: { get: async (key) => (key === null ? stored : { [key]: stored[key] }) },
+      local: {
+        get: async (key) => (key === null ? stored : { [key]: stored[key] }),
+        remove: async (keys) => { for (const key of keys) delete stored[key]; },
+      },
       onChanged: { addListener: () => {} },
     },
     permissions: { contains: async ({ origins }) => access && origins.join() === YOUTUBE },
@@ -185,7 +287,9 @@ async function openOptions({ stored = {}, tabs = [], access = true } = {}) {
   await settled();
   const text = (id) => document.getElementById(id).textContent;
   return {
+    document,
     text,
+    async click(id) { document.getElementById(id).click(); await settled(); },
     async refresh() { document.getElementById('subs-refresh').click(); await settled(); return text('subs-result'); },
     async check(query) {
       document.getElementById('subs-query').value = query;
@@ -243,4 +347,24 @@ test('the options page refreshes through the YouTube tab used last, and shows on
   assert.deepEqual(used, ['bb']);
   const unclear = await openOptions({ stored });
   assert.match(unclear.text('subs-list'), /no complete list/, 'two accounts and no tab');
+});
+
+test('the options page shows the decision report and clears it', async () => {
+  const entry = { videoId: 'vid00000001', viewText: '187', viewCount: 187, channel: '@example', surface: 'home', action: 'hide', reason: 'x', at: 1 };
+  const stored = { 'decision:home:vid00000001': entry, 'subs:aa': list() };
+  const { click, document } = await openOptions({ stored });
+  const report = document.getElementById('log-report');
+  assert.equal(report.hidden, true);
+  await click('log-show');
+  assert.equal(report.hidden, false);
+  assert.match(report.value, /^1 decisions[^]*watch\?v=vid00000001$/);
+  await click('log-clear');
+  assert.equal(report.value, 'There are no decisions yet.');
+  assert.deepEqual(Object.keys(stored), ['subs:aa']);
+});
+
+test('the options page says that hiding is not available yet', async () => {
+  const { text } = await openOptions();
+  assert.match(text('diagnostics'), /Hiding is not available yet/);
+  assert.match(text('features'), /fewer than 1,000 views/);
 });

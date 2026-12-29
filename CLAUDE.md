@@ -22,6 +22,7 @@ Personal browser extension that removes nuisances from YouTube in Zen (Firefox-b
 - Card fixtures are in `test/fixtures/`, with invented IDs, channels and titles, and are opened in jsdom with `test/fixtures/load.js`. Verified markup is in section 2.1 of `docs/PLAN.md`.
 - Classic scripts that attach to `globalThis.YTDB`, loaded in manifest order. Page attributes use the prefix `data-ytdb-`.
 - `data-ytdb-page` follows the URL, which changes up to a second before YouTube replaces the page. Limit CSS rules with YouTube's page container instead.
+- Card filters get `{ matchSubscription }` as context, `null` without a trusted list. Sections 3.3 and 3.7 of `docs/PLAN.md`.
 - One branch per session, fast-forwarded into `main` after the user confirms the acceptance criteria. No `Co-Authored-By` trailers.
 - `docs/PLAN.md` is the approved design: follow the session prompt instead of starting another planning workflow. Use `/tdd` for logic and `/systematic-debugging` for bugs.
 

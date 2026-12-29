@@ -16,11 +16,13 @@
     return [handle && `@${handle}`, channelName, channelId ? 'ID read' : 'no ID'].filter(Boolean).join(' · ');
   }
 
-  YTDB.cardLabel = (card) => {
+  const decisionText = ({ id, action, reason }) => `${id}: ${action === 'hide' ? 'WOULD HIDE' : 'keep'} · ${reason}`;
+
+  YTDB.cardLabel = (card, decisions = []) => {
     const lines = [`${card.kind} · ${card.surface}`];
     // Nothing else is read from Shorts, mixes and playlists.
     if (card.kind !== 'short' && card.kind !== 'other') lines.push(viewsText(card), channelText(card));
-    return lines.join('\n');
+    return [...lines, ...decisions.map(decisionText)].join('\n');
   };
 
   // Runs the enabled card filters on each card. It hides nothing: dry-run labels are its only effect.
@@ -42,7 +44,7 @@
       const decisions = registry.byType('card-filter')
         .filter(({ id }) => settings.features[id] === true)
         .map(({ id }) => evaluate(id, card, context));
-      if (settings.dryRun) element.setAttribute(LABEL, YTDB.cardLabel(card));
+      if (settings.dryRun) element.setAttribute(LABEL, YTDB.cardLabel(card, decisions));
       else clear(element);
       return decisions;
     }

@@ -9,14 +9,27 @@
     <script src="../core/settings.js" defer></script>
     <script src="../core/card-reader.js" defer></script>
     <script src="../core/subs-store.js" defer></script>
+    <script src="../core/decision-log.js" defer></script>
     <script src="options.js" defer></script>
     <script src="subscriptions.js" defer></script>
+    <script src="decisions.js" defer></script>
   </head>
   <body>
     <h1>yt-debloat</h1>
     <ul id="features"></ul>
     <ul id="diagnostics"></ul>
     <p id="status" role="status"></p>
+    <section id="log">
+      <h2>Decisions</h2>
+      <p>While dry-run is on, the latest 500 decisions about videos with few views are kept in this browser.</p>
+      <p>
+        <button id="log-show" type="button">Show report</button>
+        <button id="log-copy" type="button">Copy report</button>
+        <button id="log-clear" type="button">Clear</button>
+      </p>
+      <textarea id="log-report" aria-label="Decision report" rows="12" wrap="off" readonly hidden></textarea>
+      <p id="log-result" role="status"></p>
+    </section>
     <section id="subs">
       <h2>Subscriptions</h2>
       <p id="subs-list"></p>

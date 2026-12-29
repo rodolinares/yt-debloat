@@ -12,5 +12,12 @@
       description: 'Removes the Shorts section from the home page.',
       defaultEnabled: true,
     },
+    {
+      id: 'low-views',
+      type: 'card-filter',
+      name: 'Filter low-view videos from other channels',
+      description: 'Marks videos with fewer than 1,000 views from channels I am not subscribed to, on home, in search and beside a video.',
+      defaultEnabled: true,
+    },
   ]);
 })();

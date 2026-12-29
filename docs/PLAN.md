@@ -30,7 +30,7 @@ Session 1 tested all four in Zen (Gecko 162), signed in, on 2026-12-28. Sanitize
 |---|---|---|---|---|
 | A1 | Continuation requests work with cookies alone | **Failed. Variant B works** | Cookies alone: status 200, but signed out and 0 channels, in two runs. With variant B: 99 + 28 = 127 channels, end reached. `/feed/channels` scrolled to the end also shows 127 | Session 4 uses variant B |
 | A2 | Current YouTube selectors are known | **Confirmed, except premieres** | Probe reports from home (103 and 200 cards), search (70) and watch sidebar (60). No link was outside the known card elements | Section 2.1. No premiere was found on any surface |
-| A3 | oEmbed resolves channels reliably | **Confirmed** | 27 of 28 low-view videos gave a handle, all equal to the card's own channel link. The other returned 401. About 0.2 s each, no rate limit at one request per second | Fallback only, because cards nearly always carry the channel ID |
+| A3 | oEmbed resolves channels reliably | **Confirmed** | 27 of 28 low-view videos gave a handle, all equal to the card's own channel link. The other returned 401. About 0.2 s each, no rate limit at one request per second | Not used. Session 5 left the lookup out, because no single-channel card lacked an ID |
 | A4 | Zen accepts the installation method | **Confirmed: signed, unlisted** | Loads and reloads from `\\wsl.localhost`. `scripts/sign.sh` produced a signed `.xpi`, which was installed | No Windows mirror and no unsigned fallback |
 
 **Variant B.** The request carries `Authorization: SAPISIDHASH <time>_<SHA-1 of "time SAPISID origin">`, `X-Goog-AuthUser` (from `SESSION_INDEX`) and `X-Origin`. They were tested together, so it is not known whether all three are needed. The header is computed locally from the `SAPISID` cookie (or `__Secure-3PAPISID`), goes only to `www.youtube.com`, and is never stored, logged or shown.
@@ -113,8 +113,8 @@ Facts that affect the reader:
 | `extension/src/core/subs-fetch.js` | Fetches the full list | 4 |
 | `extension/src/core/subs-scroll.js` | Scroll fallback on `/feed/channels` | 4 |
 | `extension/src/core/subs-store.js` | Per-account storage, freshness, matching | 4 |
-| `extension/src/core/channel-lookup.js` | oEmbed queue and cache | 5 |
 | `extension/src/core/decision-log.js` | Dry-run evidence and report | 5 |
+| `extension/src/options/decisions.js` | Shows, copies and clears the report | 5 |
 | `extension/src/features/low-views.js` | The hide decision, a pure function | 5 |
 | `probe/` | Throwaway diagnostic extension, never shipped | 1 |
 | `scripts/` | Signing | 1 |
@@ -135,7 +135,7 @@ Every feature is an entry in `extension/src/features/registry.js`:
 | Type | To add one | Contract |
 |---|---|---|
 | `css` | One registry entry and one rule in `features.css` | Every selector starts with `html[data-ytdb-<id>]`. To limit it to a page, use YouTube's own container, such as `ytd-browse[page-subtype="home"]`, not `data-ytdb-page` (section 3.5) |
-| `card-filter` | Entry, `src/features/<id>.js`, one manifest line | `YTDB.implementations[id] = { evaluate(card, context) }` returns `{ action: 'hide' \| 'keep', reason, needs?: 'channel' }`. Synchronous and pure. If it fails or returns something else, the card is kept with the reason `error` |
+| `card-filter` | Entry, `src/features/<id>.js`, one manifest line | `YTDB.implementations[id] = { evaluate(card, context) }` returns `{ action: 'hide' \| 'keep', reason }`. `context` is `{ matchSubscription }`: a function, or `null` if there is no trusted list. Synchronous and pure. If it fails or returns something else, the card is kept with the reason `error` |
 | `behavior` | Entry, `src/features/<id>.js`, one manifest line | `YTDB.implementations[id] = { start(page) }` runs on each navigation and may return a cleanup function |
 
 A test checks that registry, CSS and manifest agree, so an incomplete feature fails `npm test`.
@@ -172,7 +172,7 @@ The watcher uses a `MutationObserver` for added nodes, changed text and changed 
 
 `YTDB.createCardWatcher({ reader, window, onCard, onClear, onError })` returns `{ start, refresh }`. It calls `onCard(element, card, isCurrent)`: check `isCurrent()` before applying an asynchronous result. `refresh()` evaluates every card again, and runs when the settings change.
 
-`YTDB.createCardPipeline({ registry, implementations, onError })` returns `{ configure(settings), apply(element, card, context), clear }`. `apply` runs the enabled filters with `context`, writes the label if dry-run is on, and returns one `{ id, action, reason, needs? }` per filter. `main.js` does not pass a `context` yet.
+`YTDB.createCardPipeline({ registry, implementations, onError })` returns `{ configure(settings), apply(element, card, context), clear }`. `apply` runs the enabled filters with `context`, writes the label if dry-run is on, and returns one `{ id, action, reason }` per filter. The label ends with one line per filter: `<id>: WOULD HIDE · <reason>` or `<id>: keep · <reason>`.
 
 Dry-run labels are drawn with a CSS pseudo-element from a `data-ytdb-label` attribute, so no nodes are inserted into YouTube's cards.
 
@@ -200,6 +200,7 @@ Interfaces, all in `subs-store.js` unless noted:
 - `YTDB.createSubsStore({ storage, crypto, now })`: `accountKey(account)` gives the key, and `read(key)` gives the record, with `status: null` if there is no list.
 - `YTDB.subsFreshness(record, now)` returns `{ trusted, due }`. Use a list only if `trusted`.
 - `YTDB.createSubsMatcher(channels)` returns a function that takes a card and returns `'id'`, `'handle'`, `'name'` or `null`.
+- `main.js` keeps the list in use and gives filters its matcher, only while the list is trusted and belongs to the account that the tab has at that moment. It reads the list again on navigation, on each change in storage and every hour, and evaluates every card again when the list, its account or its trust changes.
 - `main.js` answers the messages `subs-account` and `subs-refresh` from the options page.
 
 ### 3.7 The hide decision
@@ -215,14 +216,16 @@ Interfaces, all in `subs-store.js` unless noted:
 | 5 | `severalChannels` | keep | `several-channels` |
 | 6 | List missing, incomplete, untrusted or for another account | keep | `subscriptions-unconfirmed` |
 | 7 | Channel ID, then handle, then name matches a subscription | keep | `subscribed` |
-| 8 | Neither channel ID nor handle is known | keep, `needs: 'channel'` | `channel-unresolved` |
+| 8 | Neither channel ID nor handle is known | keep | `channel-unresolved` |
 | 9 | Otherwise | hide | `low-views-not-subscribed` |
 
-A name can prove a subscription but cannot disprove one, because names are not unique and can change. A card with only a non-matching name is therefore unresolved and goes to oEmbed. If the lookup fails, row 8 keeps it visible.
+A name can prove a subscription but cannot disprove one, because names are not unique and can change. A card with only a non-matching name is therefore unresolved, and row 8 keeps it visible.
 
-Row 5 exists because a collaboration may include a channel I subscribe to while the card or oEmbed identifies only another one.
+Row 5 exists because a collaboration may include a channel I subscribe to while the card identifies only another one.
 
-oEmbed lookups run only for row 8, which Session 1 found to be rare: at most 2 at a time, with a timeout, backoff on 429, a cache by video ID, and a temporary memory of failures.
+**No oEmbed lookup.** The plan had one for row 8. In Session 5 I chose to leave it out, because no card needed it. The report counts `channel-unresolved`, so Session 6 can reconsider it with evidence. It would need: at most 2 requests at a time, a timeout, backoff on 429, a cache by video ID, and a temporary memory of failures.
+
+**Decision log.** While dry-run is on, `YTDB.createDecisionLog` keeps the latest 500 decisions of `low-views` about cards with fewer than 1,000 views on the three surfaces. Each video and surface has its own key in `storage.local`, `decision:<surface>:<videoId>`, so tabs cannot erase each other's. `not-regular-video` and `subscriptions-unconfirmed` are provisional: a final decision replaces them, never the reverse. Seeing the same decision again keeps its first date. `YTDB.decisionReport(entries)` gives the text that the options page shows.
 
 ## 4. Running it in Zen
 
@@ -359,18 +362,18 @@ In the criteria below, **C** checks are run by Claude and **R** checks are perfo
 
 **Goal.** Make the right decision on every card, visibly, without hiding anything.
 
-**Scope.** Decision function, oEmbed lookup, labels with decision and reason, a local decision log with a report, a permanently installed dry-run build.
+**Scope.** Decision function, labels with decision and reason, a local decision log with a report, a permanently installed dry-run build.
 
 **Exclusions.** Any code that hides cards. Threshold settings.
 
 **Depends on.** Sessions 3 and 4.
 
-**Files.** The Session 5 rows of section 3.2, `extension/src/core/card-pipeline.js`, `extension/src/features/registry.js`, `extension/src/content/main.js`, `extension/src/options/*`, `extension/manifest.json`, `test/low-views.test.js`, `test/channel-lookup.test.js`, `test/decision-log.test.js`, `test/card-pipeline.test.js`, `docs/*`, `CLAUDE.md`.
+**Files.** The Session 5 rows of section 3.2, `extension/src/core/card-pipeline.js`, `extension/src/features/registry.js`, `extension/src/content/main.js`, `extension/src/options/*`, `extension/manifest.json`, `package.json`, `package-lock.json`, `test/low-views.test.js`, `test/decision-log.test.js`, `test/card-pipeline.test.js`, `test/manifest.test.js`, `test/consistency.test.js`, `docs/*`, `CLAUDE.md`.
 
 **Acceptance.**
 - C1. Tests and lint pass. Every row of the table in section 3.7 has a test, including 999 and 1,000 views and collaborations.
 - C2. No code path hides a card.
-- C3. Lookups are limited, cached, and never made for cards that do not need them.
+- C3. No lookup request is ever made (changed in Session 5, which left the lookup out).
 - R1. On each surface, 15 consecutive labels have the correct decision.
 - R2. A low-view video from a subscribed channel is kept as `subscribed`. If none appears, find one through search.
 - R3. Channel, playlist and history pages show no hide decision.
@@ -388,7 +391,7 @@ In the criteria below, **C** checks are run by Claude and **R** checks are perfo
 
 **Depends on.** Session 5 and the proving period.
 
-**Files.** `extension/src/core/card-pipeline.js`, `extension/src/core/core.css`, `extension/src/options/*`, `extension/manifest.json`, `package.json`, `package-lock.json`, `test/card-pipeline.test.js`, other files only for errors found in the report, `docs/*`, `CLAUDE.md`.
+**Files.** `extension/src/core/card-pipeline.js`, `extension/src/core/core.css`, `extension/src/features/registry.js`, `extension/src/options/*`, `extension/manifest.json`, `package.json`, `package-lock.json`, `test/card-pipeline.test.js`, `test/consistency.test.js`, `test/manifest.test.js`, other files only for errors found in the report, `docs/*`, `CLAUDE.md`.
 
 **Acceptance.**
 - C1. The report covers at least 2 days and 30 distinct would-hide videos, with no wrong hide. If there are fewer than 30, all of them are checked and I explicitly accept the smaller sample.
@@ -409,9 +412,9 @@ One feature per session, from `docs/NUISANCES.md`. CSS-only features can be adde
 |---|---|---|
 | YouTube changes its markup or internal responses | Features stop working | Markup is in one module, unknown always means visible, and labels show what broke |
 | YouTube changes the authorization header (variant B) | The list cannot be refreshed | Scroll fallback; an old list is trusted for 7 days, then nothing is hidden |
-| The card's own data stops being readable | The sidebar shows no channel, so more lookups | Channel link and oEmbed; otherwise the card stays visible |
+| The card's own data stops being readable | The sidebar shows no channel, so fewer videos are filtered | Channel link; otherwise the card stays visible |
 | Zen's access to youtube.com is off | Nothing works until the icon is clicked | The options page says so; checked before each manual check |
-| oEmbed is limited or refuses some videos | Some low-view videos stay visible | Limited queue and cache; accepted by design |
+| A card has no channel ID or handle | Some low-view videos stay visible | No lookup is made: without an ID or handle the video stays visible |
 | Subscribing to a small channel between refreshes | Its videos could be hidden for up to a day | Manual refresh; documented limitation |
 | Signing is rejected or delayed | No signed install | Signing worked in Session 1. Unsigned fallback, untested |
 | Private data in reports or fixtures | Exposure in git | Probe removes it at the source, and each session checks the diff |
@@ -430,7 +433,7 @@ One feature per session, from `docs/NUISANCES.md`. CSS-only features can be adde
 | Dry-run labels with parsed data / with decisions | 3 / 5 |
 | Subscriptions: requests, continuations, scroll fallback, per account, daily and manual refresh | 4 |
 | Matching by ID, handle, name | 4, used in 5 |
-| oEmbed lookup; conservative hide decision; allowed surfaces; live and premieres visible | 5 |
+| Conservative hide decision; allowed surfaces; live and premieres visible | 5 |
 | Dry-run proven before hiding; hiding | 6 |
 | Adding features from the log | Repeatable session |
 
@@ -792,12 +795,12 @@ GOAL
 Prove that the dry-run decisions are right, and only then hide the videos it marks: those with fewer than 1,000 views from channels I am not subscribed to.
 
 SCOPE, IN THIS ORDER
-1. Ask me to open the decision report in the options page and paste it here, along with any wrong labels I noted in docs/NUISANCES.md. Do not save the report in the repository, because it reflects my activity.
-2. Review it with me. Point out suspicious entries, and have me check would-hide videos: real view count, channel, and whether I am subscribed. The sample must cover at least 30 distinct would-hide videos, or all of them if there are fewer.
+1. Ask me to open the options page, click Copy report, and paste the decision report here, along with any wrong labels I noted in docs/NUISANCES.md. Do not save the report in the repository, because it reflects my activity.
+2. Review it with me. Point out suspicious entries, and have me check would-hide videos: real view count, channel, and whether I am subscribed. The sample must cover at least 30 distinct would-hide videos, or all of them if there are fewer. The report starts with its period, the number of distinct would-hide videos and a count for each reason, and has a link to each video. If it has many entries with the reason channel-unresolved, tell me, and ask whether I want the oEmbed lookup that Session 5 left out (section 3.7 of docs/PLAN.md).
 3. For each error, find the cause and write a failing regression test before fixing it. If a fix changes a decision, check the affected cases again in dry-run. Do not continue while any wrong hide is unexplained.
 4. Ask for my explicit approval to enable hiding, and wait for it.
-5. Add the hide action to extension/src/core/card-pipeline.js, with an attribute on the outer card element and a static rule in extension/src/core/core.css. It applies only when dry-run is off and the decision is hide. When a card's content changes, remove the attribute at once and evaluate again. Turning the feature off or dry-run on must restore every card without reloading. In search, a card is recognized as a video only when YouTube draws its duration, as the thumbnail nears the screen, so it would be hidden at that moment. Check whether results visibly jump while scrolling. If they do, show me the evidence and ask before changing how a video is recognized.
-6. Keep dry-run on by default, so that I turn it off myself. Update the text in the options page.
+5. Add the hide action to extension/src/core/card-pipeline.js, with an attribute on the outer card element and a static rule in extension/src/core/core.css. It applies only when dry-run is off and the decision is hide. When a card's content changes, remove the attribute at once and evaluate again. Turning the feature off or dry-run on must restore every card without reloading. In search, a card is recognized as a video only when YouTube draws its duration, as the thumbnail nears the screen, so it would be hidden at that moment. Session 5 left a test in test/consistency.test.js that forbids any hiding in core.css and any style change by the scripts: replace it with one that allows only this rule. test/manifest.test.js also checks that nothing but the labels changes. Check whether results visibly jump while scrolling. If they do, show me the evidence and ask before changing how a video is recognized.
+6. Keep dry-run on by default, so that I turn it off myself. Update the texts that say that hiding is not available yet: the dry-run switch in extension/src/options/options.js, and the description of low-views in extension/src/features/registry.js, which says that it marks videos.
 7. Release version 1.0.0 with the permanent installation method proven in Session 1 (section 4 of docs/PLAN.md): the new version and ./scripts/sign.sh. I run it in my own terminal, and you never read the credentials file.
 8. Check that the repeatable feature prompt in docs/PLAN.md matches the final code, following it as if you had no other context.
 
@@ -805,7 +808,7 @@ EXCLUSIONS
 No new features, new surfaces, setting for the threshold or changes to the subscription method, except to fix errors found in the review.
 
 FILES EXPECTED
-extension/src/core/card-pipeline.js and core.css, extension/src/options/*, extension/manifest.json, package.json, package-lock.json (through npm only), test/card-pipeline.test.js, other source and test files only for errors found in the review, docs/*, CLAUDE.md.
+extension/src/core/card-pipeline.js and core.css, extension/src/features/registry.js, extension/src/options/*, extension/manifest.json, package.json, package-lock.json (through npm only), test/card-pipeline.test.js, test/consistency.test.js, test/manifest.test.js, other source and test files only for errors found in the review, docs/*, CLAUDE.md.
 
 ACCEPTANCE CRITERIA
 You run:
@@ -871,7 +874,7 @@ SCOPE
 1. Restate the behavior in one or two sentences, including where it must not apply. Ask me only what would change the implementation.
 2. Choose the simplest type from section 3.3 of docs/PLAN.md and tell me why:
    - CSS-only: one registry entry and one rule in features.css. Limit it to a page with YouTube's own page container, not with data-ytdb-page, which changes up to a second before the screen does.
-   - Card filter: a registry entry, one file in extension/src/features/ and one manifest line. It receives a normalized card and returns hide or keep with a reason.
+   - Card filter: a registry entry, one file in extension/src/features/ and one manifest line. It receives a normalized card and a context with matchSubscription, and returns hide or keep with a reason. Its label line is added by itself. The decision log covers only low-views.
    - Behavior: a registry entry, one file in extension/src/features/ and one manifest line. It runs on page navigation and returns a cleanup function if needed.
    CSS-only features require Session 2 to be complete. Card filters and behaviors require Session 6. If the requirement is not met, stop and tell me.
 3. If it needs markup that is not already verified in the repository, get it from me: give me an exact console command that prints a small, sanitized piece of the page, and wait for the output.

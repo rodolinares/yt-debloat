@@ -37,10 +37,10 @@ test('passes the card to the enabled filters only', () => {
   const calls = [];
   const filter = (id, decision) => ({ evaluate: (card, context) => { calls.push([id, card, context]); return decision; } });
   const { configure, element, pipeline } = setup({
-    a: filter('a', { action: 'hide', reason: 'few' }), b: filter('b', { action: 'keep', reason: 'fine', needs: 'channel' }),
+    a: filter('a', { action: 'hide', reason: 'few' }), b: filter('b', { action: 'keep', reason: 'fine' }),
   });
   assert.deepEqual(pipeline.apply(element, CARD, { list: 1 }), [
-    { id: 'a', action: 'hide', reason: 'few' }, { id: 'b', action: 'keep', reason: 'fine', needs: 'channel' },
+    { id: 'a', action: 'hide', reason: 'few' }, { id: 'b', action: 'keep', reason: 'fine' },
   ]);
   assert.deepEqual(calls, [['a', CARD, { list: 1 }], ['b', CARD, { list: 1 }]]);
   configure(true, { a: false, b: true });
@@ -63,8 +63,9 @@ test('a filter that fails or answers nonsense keeps the card, and the others sti
 
 test('a hide decision changes nothing on the card but the label', () => {
   const { configure, element, pipeline } = setup({ a: { evaluate: () => ({ action: 'hide', reason: 'few' }) } });
-  pipeline.apply(element, CARD);
-  assert.deepEqual(element.attributes, { 'data-ytdb-label': cardLabel(CARD) });
+  const decisions = pipeline.apply(element, CARD);
+  assert.deepEqual(element.attributes, { 'data-ytdb-label': cardLabel(CARD, decisions) });
+  assert.match(element.attributes['data-ytdb-label'], /\na: WOULD HIDE · few$/);
   configure(false);
   pipeline.apply(element, CARD);
   assert.deepEqual(element.attributes, {});
@@ -101,4 +102,9 @@ test('the label shows what was read, and what was not', () => {
   );
   assert.equal(label({ kind: 'short', surface: 'search' }), 'short · search');
   assert.equal(label({ kind: 'other', surface: 'watch-sidebar' }), 'other · watch-sidebar');
+});
+
+test('the label ends with the decision and the reason of each filter', () => {
+  const decisions = [{ id: 'low-views', action: 'hide', reason: 'few' }, { id: 'b', action: 'keep', reason: 'fine' }];
+  assert.equal(cardLabel({ ...CARD, kind: 'short' }, decisions), 'short · home\nlow-views: WOULD HIDE · few\nb: keep · fine');
 });

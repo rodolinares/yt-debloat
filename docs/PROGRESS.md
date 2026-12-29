@@ -13,7 +13,7 @@ A session is **complete** only when all its acceptance criteria are met and conf
 | 2. Core and first feature | Complete |
 | 3. Card reading | Complete |
 | 4. Subscriptions | Complete |
-| 5. View filter in dry-run | Not started |
+| 5. View filter in dry-run | Complete |
 | 6. Enable hiding | Not started |
 
 ## Entry template
@@ -251,3 +251,47 @@ The user confirmed the criteria and approved the commit and the merge on 2026-12
 - A channel subscribed to between refreshes is missing from the list for up to a day.
 
 **For the next session:** the interfaces are in section 3.6 of the plan. The list arrives after the first cards, so the cards must be evaluated again when it changes.
+
+## Session 5: View filter in dry-run (2026-12-28) - complete
+
+**Completed:** the `low-views` decision, labels with the decision and its reason, the decision log with its report in the options page, and the subscription list connected to the filters. Version 0.5.0, signed and permanently installed. Nothing hides cards.
+
+**Files changed:** `extension/manifest.json`, `extension/src/features/{low-views,registry}.js`, `extension/src/core/{decision-log,card-pipeline}.js`, `extension/src/content/main.js`, `extension/src/options/{options.html,options.css,options.js,decisions.js}`, `test/{low-views,decision-log,card-pipeline,manifest,consistency}.test.js`, `package.json`, `package-lock.json`, `docs/PLAN.md`, `docs/PROGRESS.md`, `CLAUDE.md`.
+
+**Decisions and reasons:**
+- No oEmbed lookup and no `channel-lookup.js`. The user chose it, because no single-channel card has lacked an ID. Such a card stays visible as `channel-unresolved`, and the report counts them. `needs: 'channel'` was removed from the filter contract.
+- The list is used only while it is trusted and belongs to the account that the tab has at that moment, checked for each card.
+- Each logged decision has its own storage key, so tabs cannot erase each other's.
+- `not-regular-video` and `subscriptions-unconfirmed` are provisional in the log and never replace a final decision. The same decision seen again keeps its first date, so the report shows the real period.
+- Cards outside the three surfaces are not logged, so that they do not push out useful entries.
+
+**Verified findings (YouTube, Zen):**
+- Signed in, in Zen: 1 of 213 cards on home, 2 of 47 in a search by date and 5 of 60 in the sidebar would be hidden. An ordinary search had none in 105.
+- No `channel-unresolved` and no `several-channels` in those pages.
+- After installing the signed build, the report was empty until a low-view video appeared. It was not a bug. The decisions of the temporary copy were not there, probably because removing it deleted its storage.
+
+**Deviations from the plan:**
+- No lookup, so C3 now means that no lookup request is made.
+- `options/decisions.js`, `test/consistency.test.js` and `CLAUDE.md` were not all in the file list. Section 5 is corrected.
+- Tests were written before the code one module at a time, with the user's approval of the cases. The rules were checked by breaking 16 of them in copies: the tests caught all 16.
+- The extension also ran signed out in headless Firefox on the real site, from scripts outside the repository, with an invented account and list.
+
+**Test results:** `npm test`: 204 pass, 0 fail. `npm run lint`: 0 errors, 0 warnings.
+
+**Acceptance criteria:**
+- C1. Met. `test/low-views.test.js` has every row, 999 and 1,000 views, and collaborations.
+- C2. Met. `test/consistency.test.js` and `test/manifest.test.js`. In headless Firefox no card was hidden.
+- C3. Met as changed. `test/manifest.test.js`.
+- R1. Met. A console script compared the labels with what the cards show: 0 wrong in 213 cards on home, 105 and 47 in two searches, and 60 in the sidebar. The user subscribes to none of the channels that would be hidden on home and in search. In the sidebar this was confirmed on a later page with 1 such video, because the 5 of the first one could no longer be identified.
+- R2. Met. The user confirmed that the card marked `subscribed` on home is from a subscribed channel.
+- R3. Met. No hide decision in 37 cards of a channel, 192 of a playlist and 375 of the history.
+- R4. Met. The signed 0.5.0 works after a Zen restart: 31 labels, none `subscriptions-unconfirmed`. After a search by date, the report listed 12 decisions, the same 12 that the page marked, and the user pasted it here.
+
+The user confirmed the criteria and approved the commit and the merge on 2026-12-28.
+
+**Known problems:**
+- Premieres and upcoming videos are still unverified. They read as `unknown` and stay visible.
+- A collaboration with few views was not seen in Zen. It is covered by automated tests.
+- A label is not updated at the exact moment a list expires, but within an hour or on the next navigation.
+
+**For the next session:** Session 6 needs at least 2 days of normal use in dry-run. Wrong labels go in `docs/NUISANCES.md`. Do not click **Clear** in the options page before Session 6.
